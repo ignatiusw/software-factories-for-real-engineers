@@ -14,6 +14,10 @@ _Avoid_: Learner
 A member of the Cadence team, and the only person who can approve or decline a **Refund Request**. A course's instructor cannot.
 _Avoid_: Our team, someone
 
+**Instructor**:
+The person who owns a course and speaks for it.
+_Avoid_: Teacher, author
+
 ### Buying
 
 **Purchase**:
@@ -58,8 +62,23 @@ _Avoid_: Cancellable
 The period after a **Purchase** during which it can be **Refundable**.
 _Avoid_: Cancellation window
 
+### Discussion
+
+**Question**:
+A top-level comment on a lesson, whether or not it literally asks something.
+
+**Reply**:
+A comment answering a **Question**. A **Reply** cannot itself be replied to.
+
+**Thread**:
+A **Question** and its **Replies**.
+
 ### Notifications
 
 **Notification**:
 A message telling one person about something that happened on Cadence that concerns them. The same **Notification** may reach them in the app, by email, or both.
 _Avoid_: Alert, nudge
+
+**Receipt**:
+An email confirming something the person just did themselves. It is not a **Notification**, which is always about something someone else did.
+_Avoid_: Confirmation
