@@ -50,6 +50,7 @@ import {
   listRefundablePurchases,
   type RefundablePurchase,
 } from "~/lib/refunds.server";
+import { describeMaxRefund } from "~/lib/refund-copy";
 import { MAX_RATING, MIN_RATING } from "~/lib/ratings";
 import { StarRating, StarRatingInput } from "~/components/star-rating";
 
@@ -925,8 +926,9 @@ function RequestRefund({
       {summary}
       <p className="my-3 text-xs text-muted-foreground">
         You paid {formatPrice(amountPaid)}
-        {isTeamPurchase && " for your team's seats"}. An admin will review your
-        request and decide whether to refund you, and how much.
+        {isTeamPurchase && " for your team's seats"}.{" "}
+        {describeMaxRefund(purchase)} An admin will review your request and
+        decide whether to refund you, and how much.
         {isTeamPurchase
           ? ` Any refund, even a partial one, stops the coupons for its unclaimed seats from working.${enrolled ? " Your own access does not change." : ""}`
           : endsEnrollment &&

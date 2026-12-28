@@ -10,7 +10,9 @@ import {
   findPurchase,
   getRefundBlock,
   getRefundTerms,
+  type RefundTerms,
 } from "~/lib/refunds.server";
+import { describeMaxRefund } from "~/lib/refund-copy";
 import { formatPrice } from "~/lib/utils";
 
 const refundParamsSchema = z.object({
@@ -39,14 +41,13 @@ function buildRefundRequestEmail(input: {
   studentEmail: string;
   courseTitle: string;
   amountPaid: number;
-  isTeamPurchase: boolean;
-  endsEnrollment: boolean;
+  terms: RefundTerms;
 }) {
   let consequence = "";
-  if (input.isTeamPurchase) {
+  if (input.terms.isTeamPurchase) {
     consequence =
       " Any refund, even a partial one, stops the coupons for its unclaimed seats from working.";
-  } else if (input.endsEnrollment) {
+  } else if (input.terms.endsEnrollment) {
     consequence =
       " Any refund, even a partial one, ends the access this purchase paid for.";
   }
@@ -58,7 +59,7 @@ function buildRefundRequestEmail(input: {
       `Hi ${input.studentName},`,
       "",
       `We have your refund request for "${input.courseTitle}".`,
-      `You paid ${formatPrice(input.amountPaid)}.`,
+      `You paid ${formatPrice(input.amountPaid)}. ${describeMaxRefund(input.terms)}`.trim(),
       "",
       `An admin will review your request and decide whether to refund you, and how much.${consequence} You do not need to do anything else — we will email you with the decision and the amount of any refund.`,
       "",
@@ -133,14 +134,12 @@ export async function action({ params, request }: Route.ActionArgs) {
     .returning()
     .get();
 
-  const { isTeamPurchase, endsEnrollment } = getRefundTerms(purchase);
   const email = buildRefundRequestEmail({
     studentName: student.name,
     studentEmail: student.email,
     courseTitle: course.title,
     amountPaid: purchase.amountPaid,
-    isTeamPurchase,
-    endsEnrollment,
+    terms: getRefundTerms(purchase),
   });
 
   console.log(

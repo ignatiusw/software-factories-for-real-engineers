@@ -94,6 +94,8 @@ describe("the purchases a student can ask for a refund on", () => {
         amountPaid: 15800,
         isTeamPurchase: true,
         totalSeats: 2,
+        unclaimedSeats: 2,
+        maxAmount: 15800,
         endsEnrollment: false,
       },
       {
@@ -102,6 +104,8 @@ describe("the purchases a student can ask for a refund on", () => {
         amountPaid: 7900,
         isTeamPurchase: false,
         totalSeats: 0,
+        unclaimedSeats: 0,
+        maxAmount: 7900,
         endsEnrollment: true,
       },
     ]);
@@ -123,5 +127,13 @@ describe("the purchases a student can ask for a refund on", () => {
     const listed = await loadRefundablePurchases();
 
     expect(listed.map((purchase) => purchase.id)).toEqual([team.id]);
+  });
+
+  it("counts only unclaimed seats towards the most that can be refunded", async () => {
+    buySeats(daysAgo(1), 2, base.instructor.id);
+
+    expect(await loadRefundablePurchases()).toMatchObject([
+      { amountPaid: 15800, unclaimedSeats: 1, maxAmount: 7900 },
+    ]);
   });
 });

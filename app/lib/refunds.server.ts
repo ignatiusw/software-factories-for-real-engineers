@@ -312,15 +312,11 @@ export function listRefundablePurchases(userId: number, courseId: number) {
     .all()
     .filter((purchase) => !getRefundBlock(purchase))
     .map((purchase) => {
-      const { isTeamPurchase, totalSeats, endsEnrollment } =
-        getRefundTerms(purchase);
       return {
         id: purchase.id,
         purchasedAt: purchase.createdAt,
         amountPaid: purchase.amountPaid,
-        isTeamPurchase,
-        totalSeats,
-        endsEnrollment,
+        ...getRefundTerms(purchase),
       };
     });
 }

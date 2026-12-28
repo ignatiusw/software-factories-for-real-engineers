@@ -24,27 +24,34 @@ let base: ReturnType<typeof seedBaseData>;
 
 function buy(
   createdAt: string,
-  { userId = base.user.id, courseId = base.course.id } = {}
+  {
+    userId = base.user.id,
+    courseId = base.course.id,
+    amountPaid = 7900,
+  } = {}
 ) {
   return testDb
     .insert(schema.purchases)
-    .values({ userId, courseId, amountPaid: 7900, createdAt })
+    .values({ userId, courseId, amountPaid, createdAt })
     .returning()
     .get();
 }
 
-function buySeats(createdAt: string) {
+function buySeats(createdAt: string, seats = 1, claimedBy?: number) {
   const purchase = buy(createdAt);
   const team = testDb.insert(schema.teams).values({}).returning().get();
-  testDb
-    .insert(schema.coupons)
-    .values({
-      teamId: team.id,
-      courseId: purchase.courseId,
-      purchaseId: purchase.id,
-      code: `P${purchase.id}`,
-    })
-    .run();
+  for (let i = 0; i < seats; i++) {
+    testDb
+      .insert(schema.coupons)
+      .values({
+        teamId: team.id,
+        courseId: purchase.courseId,
+        purchaseId: purchase.id,
+        code: `P${purchase.id}-${i}`,
+        redeemedByUserId: i === 0 ? claimedBy : undefined,
+      })
+      .run();
+  }
   return purchase;
 }
 
@@ -66,6 +73,8 @@ async function requestRefund(form: Record<string, string>) {
     context: {} as never,
   });
 }
+
+const sentEmail = () => vi.mocked(console.log).mock.lastCall?.[0];
 
 const purchasesWithPendingRequest = () =>
   listPendingRefundRequests().map((row) => row.purchase.id);
@@ -146,5 +155,33 @@ describe("requesting a refund", () => {
     await requestRefund({ purchaseId: String(own.id), reason: REASON });
 
     expect(purchasesWithPendingRequest().sort()).toEqual([own.id, team.id]);
+  });
+
+  it("emails the most that can be refunded", async () => {
+    const own = buy(daysAgo(1));
+
+    await requestRefund({ purchaseId: String(own.id), reason: REASON });
+
+    expect(sentEmail()).toContain(
+      "You paid $79.00. The most that can be refunded is $79.00."
+    );
+  });
+
+  it("emails only the unclaimed seats' share for a team purchase", async () => {
+    const team = buySeats(daysAgo(1), 2, base.instructor.id);
+
+    await requestRefund({ purchaseId: String(team.id), reason: REASON });
+
+    expect(sentEmail()).toContain(
+      "You paid $79.00. The most that can be refunded is $39.50, for the 1 seat still unclaimed."
+    );
+  });
+
+  it("does not promise a refund on a free purchase", async () => {
+    const free = buy(daysAgo(1), { amountPaid: 0 });
+
+    await requestRefund({ purchaseId: String(free.id), reason: REASON });
+
+    expect(sentEmail()).not.toContain("The most that can be refunded");
   });
 });
