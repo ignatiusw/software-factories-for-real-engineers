@@ -541,6 +541,9 @@ export function buildRefundDecisionEmail(refundId: number) {
   if (approved && terms.isTeamPurchase) {
     accessNote =
       "The coupons for its unclaimed seats no longer work. Anyone who already claimed a seat keeps their access.";
+  } else if (terms.isTeamPurchase) {
+    // The buyer may have no access of their own to talk about.
+    accessNote = "The seats you bought and their coupons have not changed.";
   } else if (approved && terms.endsEnrollment) {
     accessNote = "Your access to the course has now ended.";
   }
