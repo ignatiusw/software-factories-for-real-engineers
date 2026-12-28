@@ -1,5 +1,5 @@
 import Database from "better-sqlite3";
-import { eq, gte, isNotNull, isNull, sql, type SQL } from "drizzle-orm";
+import { and, eq, gte, isNotNull, isNull, sql, type SQL } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
@@ -11,6 +11,7 @@ import {
   CourseStatus,
   LessonProgressStatus,
   QuestionType,
+  RefundStatus,
   TeamMemberRole,
 } from "../app/db/schema";
 
@@ -2714,7 +2715,7 @@ This course is still in draft while the cluster examples are rewritten against t
   );
 
   // Four seats on Design Systems, bought during launch week, none redeemed yet.
-  createTeamPurchase(
+  const { purchase: martaTeamPurchase } = createTeamPurchase(
     "marta.novak@student.dev",
     course3,
     4,
@@ -2724,8 +2725,8 @@ This course is still in draft while the cluster examples are rewritten against t
   );
 
   // ─── Liam's Purchase ───
-  // One learner part-way through a recent purchase, with no request raised, so
-  // the course page offers "Cancel my purchase". The dates count back from
+  // One student part-way through a recent purchase, with no request raised, so
+  // the course page offers "Request a refund". The dates count back from
   // today, so the fourteen-day refund window is still open whenever you seed.
 
   const liam = studentByEmail("liam@example.com");
@@ -2769,6 +2770,43 @@ This course is still in draft while the cluster examples are rewritten against t
       rating: 4,
       createdAt: daysAgo(6),
       updatedAt: daysAgo(6),
+    })
+    .run();
+
+  // ─── Pending refund requests ───
+  // One for each kind of purchase, so the admin screen has both to decide.
+
+  // Marta also bought this course individually, so approving this must leave
+  // Marta's own enrollment alone.
+  db.insert(schema.refunds)
+    .values({
+      purchaseId: martaTeamPurchase.id,
+      status: RefundStatus.Requested,
+      reason: "The team went with a different course, so nobody needs these.",
+      requestedAt: daysAgo(2),
+    })
+    .run();
+
+  const ruben = studentByEmail("ruben.ortiz@student.dev");
+  const rubenPurchase = db
+    .select({ id: schema.purchases.id })
+    .from(schema.purchases)
+    .where(
+      and(
+        eq(schema.purchases.userId, ruben.id),
+        eq(schema.purchases.courseId, course3.id)
+      )
+    )
+    .get();
+  if (!rubenPurchase) {
+    throw new Error("Expected Ruben to have bought Design Systems");
+  }
+  db.insert(schema.refunds)
+    .values({
+      purchaseId: rubenPurchase.id,
+      status: RefundStatus.Requested,
+      reason: "I already knew most of this, so it isn't the right level for me.",
+      requestedAt: daysAgo(0),
     })
     .run();
 
@@ -2822,6 +2860,9 @@ This course is still in draft while the cluster examples are rewritten against t
   );
   console.log(
     `  Purchases: ${countRows(schema.purchases)} (${countRows(schema.purchases, gte(schema.purchases.createdAt, sevenDaysAgo))} in the last 7 days), spanning ${historyDays} days`
+  );
+  console.log(
+    `  Refund requests: ${countRows(schema.refunds)} (${countRows(schema.refunds, eq(schema.refunds.status, RefundStatus.Requested))} pending)`
   );
   console.log(
     `  Teams: ${countRows(schema.teams)}, coupons: ${countRows(schema.coupons)} (${countRows(schema.coupons, isNotNull(schema.coupons.redeemedByUserId))} redeemed)`

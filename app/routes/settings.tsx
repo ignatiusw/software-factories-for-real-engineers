@@ -21,8 +21,8 @@ import {
 import { AlertTriangle } from "lucide-react";
 import { data, isRouteErrorResponse, Link } from "react-router";
 import { db } from "~/db";
-import { and, eq } from "drizzle-orm";
-import { formatPrice } from "~/lib/utils";
+import { desc, eq } from "drizzle-orm";
+import { cn, formatPrice } from "~/lib/utils";
 
 const settingsSchema = z.object({
   name: z.string().trim().min(1, "Name cannot be empty."),
@@ -55,7 +55,7 @@ export async function loader({ request }: Route.LoaderArgs) {
     throw data("User not found.", { status: 404 });
   }
 
-  const pendingChargebacks = db
+  const refundRequests = db
     .select({
       id: refunds.id,
       courseTitle: courses.title,
@@ -63,16 +63,15 @@ export async function loader({ request }: Route.LoaderArgs) {
       amountPaid: purchases.amountPaid,
       reason: refunds.reason,
       requestedAt: refunds.requestedAt,
+      status: refunds.status,
+      amountRefunded: refunds.amountRefunded,
+      declineReason: refunds.declineReason,
     })
     .from(refunds)
     .innerJoin(purchases, eq(refunds.purchaseId, purchases.id))
     .innerJoin(courses, eq(purchases.courseId, courses.id))
-    .where(
-      and(
-        eq(purchases.userId, currentUserId),
-        eq(refunds.status, RefundStatus.Requested)
-      )
-    )
+    .where(eq(purchases.userId, currentUserId))
+    .orderBy(desc(refunds.requestedAt), desc(refunds.id))
     .all();
 
   return {
@@ -83,7 +82,7 @@ export async function loader({ request }: Route.LoaderArgs) {
       bio: currentUser.bio,
       role: currentUser.role,
     },
-    pendingChargebacks,
+    refundRequests,
   };
 }
 
@@ -121,8 +120,46 @@ export async function action({ request }: Route.ActionArgs) {
   return { success: true };
 }
 
+const REFUND_STATUS_BADGES: Record<
+  RefundStatus,
+  { label: string; className: string }
+> = {
+  [RefundStatus.Requested]: {
+    label: "Pending",
+    className:
+      "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300",
+  },
+  [RefundStatus.Approved]: {
+    label: "Approved",
+    className:
+      "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400",
+  },
+  [RefundStatus.Declined]: {
+    label: "Declined",
+    className:
+      "bg-gray-100 text-gray-800 dark:bg-gray-900/30 dark:text-gray-400",
+  },
+};
+
+function RefundStatusBadge({ status }: { status: RefundStatus }) {
+  const { label, className } = REFUND_STATUS_BADGES[status];
+  return (
+    <span
+      className={cn(
+        "shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium",
+        className
+      )}
+    >
+      {label}
+    </span>
+  );
+}
+
 export default function Settings({ loaderData }: Route.ComponentProps) {
-  const { user, pendingChargebacks } = loaderData;
+  const { user, refundRequests } = loaderData;
+  const pendingCount = refundRequests.filter(
+    (refundRequest) => refundRequest.status === RefundStatus.Requested
+  ).length;
   const fetcher = useFetcher();
   const nameInputRef = useRef<HTMLInputElement>(null);
 
@@ -209,35 +246,48 @@ export default function Settings({ loaderData }: Route.ComponentProps) {
         </CardContent>
       </Card>
 
-      {pendingChargebacks.length > 0 && (
+      {refundRequests.length > 0 && (
         <Card className="mt-8 max-w-md">
           <CardHeader>
-            <h2 className="text-lg font-semibold">Pending Chargeback</h2>
+            <h2 className="text-lg font-semibold">Refund Requests</h2>
             <p className="text-sm text-muted-foreground">
-              {pendingChargebacks.length === 1
-                ? "One chargeback is waiting on us."
-                : `${pendingChargebacks.length} chargebacks are waiting on us.`}
+              {pendingCount === 0
+                ? "All your refund requests have been decided."
+                : pendingCount === 1
+                  ? "One refund request is waiting for a decision."
+                  : `${pendingCount} refund requests are waiting for a decision.`}
             </p>
           </CardHeader>
           <CardContent className="space-y-4">
-            {pendingChargebacks.map((chargeback) => (
-              <div key={chargeback.id} className="rounded-md border p-3">
+            {refundRequests.map((refundRequest) => (
+              <div key={refundRequest.id} className="rounded-md border p-3">
                 <div className="flex items-start justify-between gap-3">
                   <Link
-                    to={`/courses/${chargeback.courseSlug}`}
+                    to={`/courses/${refundRequest.courseSlug}`}
                     className="font-medium hover:underline"
                   >
-                    {chargeback.courseTitle}
+                    {refundRequest.courseTitle}
                   </Link>
-                  <span className="shrink-0 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-900/30 dark:text-amber-300">
-                    Pending Chargeback
-                  </span>
+                  <RefundStatusBadge status={refundRequest.status} />
                 </div>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  {formatPrice(chargeback.amountPaid)} · raised{" "}
-                  {new Date(chargeback.requestedAt).toLocaleDateString()}
+                  Paid {formatPrice(refundRequest.amountPaid)} · requested{" "}
+                  {new Date(refundRequest.requestedAt).toLocaleDateString()}
                 </p>
-                <p className="mt-2 text-sm">{chargeback.reason}</p>
+                <p className="mt-2 text-sm">{refundRequest.reason}</p>
+                {refundRequest.status === RefundStatus.Approved && (
+                  <p className="mt-2 text-sm font-medium">
+                    Refund of {formatPrice(refundRequest.amountRefunded)}
+                  </p>
+                )}
+                {refundRequest.declineReason && (
+                  <p className="mt-2 text-sm text-muted-foreground">
+                    <span className="font-medium text-foreground">
+                      Why it was declined:
+                    </span>{" "}
+                    {refundRequest.declineReason}
+                  </p>
+                )}
               </div>
             ))}
           </CardContent>
