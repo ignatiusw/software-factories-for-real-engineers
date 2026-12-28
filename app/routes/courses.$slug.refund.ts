@@ -7,10 +7,9 @@ import { courses, refunds, users, RefundStatus } from "~/db/schema";
 import { eq } from "drizzle-orm";
 import { parseFormData, parseParams } from "~/lib/validation";
 import {
-  findLatestUnrefundedPurchase,
+  findPurchase,
   getRefundBlock,
   getRefundTerms,
-  hasRefundedPurchase,
 } from "~/lib/refunds.server";
 import { formatPrice } from "~/lib/utils";
 
@@ -19,6 +18,9 @@ const refundParamsSchema = z.object({
 });
 
 const refundActionSchema = z.object({
+  purchaseId: z.coerce
+    .number({ invalid_type_error: "Choose which purchase to refund." })
+    .int("Choose which purchase to refund."),
   reason: z
     .string()
     .trim()
@@ -100,12 +102,14 @@ export async function action({ params, request }: Route.ActionArgs) {
 
   // Checked after the last await, so nothing can change between this and the
   // insert.
-  const purchase = findLatestUnrefundedPurchase(currentUserId, course.id);
+  const purchase = findPurchase(
+    currentUserId,
+    course.id,
+    parsed.data.purchaseId
+  );
 
   if (!purchase) {
-    throw hasRefundedPurchase(currentUserId, course.id)
-      ? data("This purchase has already been refunded.", { status: 409 })
-      : data("You have not bought this course.", { status: 403 });
+    throw data("Purchase not found.", { status: 404 });
   }
 
   const block = getRefundBlock(purchase);

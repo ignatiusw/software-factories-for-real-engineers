@@ -47,9 +47,8 @@ import { resolveCountry } from "~/lib/country.server";
 import { calculatePppPrice, getCountryTierInfo } from "~/lib/ppp";
 import { parseFormData } from "~/lib/validation";
 import {
-  findLatestUnrefundedPurchase,
-  getRefundBlock,
-  getRefundTerms,
+  listRefundablePurchases,
+  type RefundablePurchase,
 } from "~/lib/refunds.server";
 import { MAX_RATING, MIN_RATING } from "~/lib/ratings";
 import { StarRating, StarRatingInput } from "~/components/star-rating";
@@ -363,19 +362,6 @@ function rateCourse(userId: number, courseId: number, rating: number) {
     .get();
 }
 
-/**
- * What the student needs to make a refund request, or null if they have no
- * refundable purchase of this course.
- */
-function getRefundableOffer(userId: number, course: { id: number }) {
-  const purchase = findLatestUnrefundedPurchase(userId, course.id);
-
-  if (!purchase || getRefundBlock(purchase)) return null;
-
-  const { isTeamPurchase, endsEnrollment } = getRefundTerms(purchase);
-  return { amountPaid: purchase.amountPaid, isTeamPurchase, endsEnrollment };
-}
-
 const ratingSchema = z.object({
   rating: z.coerce.number().int().min(MIN_RATING).max(MAX_RATING),
 });
@@ -408,14 +394,14 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   let progress = 0;
   let lessonProgressMap: Record<number, string> = {};
   let nextLessonId: number | null = null;
-  let refundable: ReturnType<typeof getRefundableOffer> = null;
+  let refundablePurchases: RefundablePurchase[] = [];
 
   if (currentUserId) {
     enrolled = isUserEnrolled(currentUserId, course.id);
+    // Not tied to enrollment: someone who bought only team seats has none.
+    refundablePurchases = listRefundablePurchases(currentUserId, course.id);
 
     if (enrolled) {
-      refundable = getRefundableOffer(currentUserId, { id: course.id });
-
       progress = calculateProgress(currentUserId, course.id, false);
 
       const progressRecords = getLessonProgressForCourse(
@@ -458,7 +444,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     tierInfo,
     ratingSummary,
     userRating,
-    refundable,
+    refundablePurchases,
   };
 }
 
@@ -559,7 +545,7 @@ export default function CourseDetail({ loaderData }: Route.ComponentProps) {
     tierInfo,
     ratingSummary,
     userRating,
-    refundable,
+    refundablePurchases,
   } = loaderData;
   const isInstructor = currentUserId === course.instructorId;
   const [searchParams, setSearchParams] = useSearchParams();
@@ -795,17 +781,20 @@ export default function CourseDetail({ loaderData }: Route.ComponentProps) {
                     </Button>
                   </Link>
                   <RateCourse userRating={userRating} />
-                  {refundable && (
-                    <RequestRefund
-                      slug={course.slug}
-                      amountPaid={refundable.amountPaid}
-                      isTeamPurchase={refundable.isTeamPurchase}
-                      endsEnrollment={refundable.endsEnrollment}
-                    />
-                  )}
                 </>
               ) : (
                 enrollButton
+              )}
+              {refundablePurchases.length > 0 && (
+                <div className="space-y-4 border-t pt-4">
+                  {refundablePurchases.map((purchase) => (
+                    <RequestRefund
+                      key={purchase.id}
+                      slug={course.slug}
+                      purchase={purchase}
+                    />
+                  ))}
+                </div>
               )}
               <div className="space-y-2 pt-2 text-sm text-muted-foreground">
                 <div className="flex items-center gap-2">
@@ -876,15 +865,12 @@ function RateCourse({ userRating }: { userRating: number | null }) {
 
 function RequestRefund({
   slug,
-  amountPaid,
-  isTeamPurchase,
-  endsEnrollment,
+  purchase,
 }: {
   slug: string;
-  amountPaid: number;
-  isTeamPurchase: boolean;
-  endsEnrollment: boolean;
+  purchase: RefundablePurchase;
 }) {
+  const { amountPaid, isTeamPurchase, totalSeats, endsEnrollment } = purchase;
   const fetcher = useFetcher<{ errors?: Record<string, string> }>();
   const [isFormOpen, setIsFormOpen] = useState(false);
   const isSubmitting = fetcher.state !== "idle";
@@ -896,13 +882,33 @@ function RequestRefund({
     }
   }, [fetcher.state, fetcher.data]);
 
+  // The time tells apart two purchases made on the same day. The server and
+  // the client may be in different time zones.
+  const summary = (
+    <div className="text-sm">
+      <p className="font-medium">
+        {isTeamPurchase
+          ? `Team purchase, ${totalSeats} ${totalSeats === 1 ? "seat" : "seats"}`
+          : "Your own purchase"}
+      </p>
+      <p className="text-xs text-muted-foreground" suppressHydrationWarning>
+        {formatPrice(amountPaid)} ·{" "}
+        {new Date(purchase.purchasedAt).toLocaleString(undefined, {
+          dateStyle: "medium",
+          timeStyle: "short",
+        })}
+      </p>
+    </div>
+  );
+
   if (!isFormOpen) {
     return (
-      <div className="border-t pt-4">
+      <div>
+        {summary}
         <Button
           variant="ghost"
           size="sm"
-          className="w-full text-muted-foreground"
+          className="mt-1 w-full text-muted-foreground"
           onClick={() => setIsFormOpen(true)}
         >
           Request a refund
@@ -912,9 +918,9 @@ function RequestRefund({
   }
 
   return (
-    <div className="border-t pt-4">
-      <p className="mb-2 text-sm font-medium">Request a refund</p>
-      <p className="mb-3 text-xs text-muted-foreground">
+    <div>
+      {summary}
+      <p className="my-3 text-xs text-muted-foreground">
         You paid {formatPrice(amountPaid)}
         {isTeamPurchase && " for your team's seats"}. An admin will review your
         request and decide whether to refund you, and how much.
@@ -928,6 +934,7 @@ function RequestRefund({
         action={`/courses/${slug}/refund`}
         className="space-y-2"
       >
+        <input type="hidden" name="purchaseId" value={purchase.id} />
         <Textarea
           name="reason"
           rows={3}

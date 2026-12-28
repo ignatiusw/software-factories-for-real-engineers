@@ -4,7 +4,6 @@ import {
   countDistinct,
   desc,
   eq,
-  exists,
   inArray,
   isNotNull,
   isNull,
@@ -62,19 +61,22 @@ function seatsOfPurchase() {
 
 // ─── Finding purchases ───
 
-/** The purchase a new refund request would be for. Refunded ones are finished. */
-export function findLatestUnrefundedPurchase(userId: number, courseId: number) {
+/** One purchase, only if it is this student's and for this course. */
+export function findPurchase(
+  userId: number,
+  courseId: number,
+  purchaseId: number
+) {
   return db
     .select()
     .from(purchases)
     .where(
       and(
+        eq(purchases.id, purchaseId),
         eq(purchases.userId, userId),
-        eq(purchases.courseId, courseId),
-        notExists(approvedRefundOfPurchase())
+        eq(purchases.courseId, courseId)
       )
     )
-    .orderBy(desc(purchases.createdAt), desc(purchases.id))
     .get();
 }
 
@@ -95,20 +97,6 @@ export function findIndividualPurchase(userId: number, courseId: number) {
       )
     )
     .orderBy(desc(purchases.createdAt), desc(purchases.id))
-    .get();
-}
-
-export function hasRefundedPurchase(userId: number, courseId: number) {
-  return !!db
-    .select({ id: purchases.id })
-    .from(purchases)
-    .where(
-      and(
-        eq(purchases.userId, userId),
-        eq(purchases.courseId, courseId),
-        exists(approvedRefundOfPurchase())
-      )
-    )
     .get();
 }
 
@@ -323,6 +311,33 @@ export function getRefundTerms(purchase: Purchase): RefundTerms {
     endsEnrollment: !holdsClaimedSeat,
   };
 }
+
+/** Every purchase a student may request a refund for now, latest first. */
+export function listRefundablePurchases(userId: number, courseId: number) {
+  return db
+    .select()
+    .from(purchases)
+    .where(and(eq(purchases.userId, userId), eq(purchases.courseId, courseId)))
+    .orderBy(desc(purchases.createdAt), desc(purchases.id))
+    .all()
+    .filter((purchase) => !getRefundBlock(purchase))
+    .map((purchase) => {
+      const { isTeamPurchase, totalSeats, endsEnrollment } =
+        getRefundTerms(purchase);
+      return {
+        id: purchase.id,
+        purchasedAt: purchase.createdAt,
+        amountPaid: purchase.amountPaid,
+        isTeamPurchase,
+        totalSeats,
+        endsEnrollment,
+      };
+    });
+}
+
+export type RefundablePurchase = ReturnType<
+  typeof listRefundablePurchases
+>[number];
 
 // ─── Admin decisions ───
 

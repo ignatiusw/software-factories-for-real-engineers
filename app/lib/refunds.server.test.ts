@@ -16,10 +16,8 @@ import {
   buildRefundDecisionEmail,
   declineRefundRequest,
   findIndividualPurchase,
-  findLatestUnrefundedPurchase,
   getRefundBlock,
   getRefundProgress,
-  hasRefundedPurchase,
   listPendingRefundRequests,
 } from "./refunds.server";
 
@@ -346,10 +344,6 @@ describe("getRefundBlock", () => {
     approveRefundRequest(requestRefund(purchase.id), adminId, 100);
 
     expect(getRefundBlock(purchase)?.message).toMatch(/already been refunded/);
-    expect(
-      findLatestUnrefundedPurchase(base.user.id, base.course.id)
-    ).toBeUndefined();
-    expect(hasRefundedPurchase(base.user.id, base.course.id)).toBe(true);
   });
 
   it("blocks at half the lessons, but not before", () => {
