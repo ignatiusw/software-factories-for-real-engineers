@@ -110,7 +110,7 @@ describe("the purchases a student can ask for a refund on", () => {
   it("still lists one when a later purchase is not refundable", async () => {
     enroll();
     const own = buy(daysAgo(3));
-    buySeats(daysAgo(1), 2, base.instructor.id);
+    buySeats(daysAgo(1), 1, base.instructor.id);
 
     const listed = await loadRefundablePurchases();
 

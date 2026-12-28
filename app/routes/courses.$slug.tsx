@@ -792,6 +792,7 @@ export default function CourseDetail({ loaderData }: Route.ComponentProps) {
                       key={purchase.id}
                       slug={course.slug}
                       purchase={purchase}
+                      enrolled={enrolled}
                     />
                   ))}
                 </div>
@@ -866,9 +867,11 @@ function RateCourse({ userRating }: { userRating: number | null }) {
 function RequestRefund({
   slug,
   purchase,
+  enrolled,
 }: {
   slug: string;
   purchase: RefundablePurchase;
+  enrolled: boolean;
 }) {
   const { amountPaid, isTeamPurchase, totalSeats, endsEnrollment } = purchase;
   const fetcher = useFetcher<{ errors?: Record<string, string> }>();
@@ -925,7 +928,7 @@ function RequestRefund({
         {isTeamPurchase && " for your team's seats"}. An admin will review your
         request and decide whether to refund you, and how much.
         {isTeamPurchase
-          ? " Any refund, even a partial one, stops the coupons for its unclaimed seats from working. Your own access does not change."
+          ? ` Any refund, even a partial one, stops the coupons for its unclaimed seats from working.${enrolled ? " Your own access does not change." : ""}`
           : endsEnrollment &&
             " Any refund, even a partial one, ends your access to this course."}
       </p>

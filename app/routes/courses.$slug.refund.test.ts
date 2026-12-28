@@ -122,8 +122,7 @@ describe("requesting a refund", () => {
   it("does not guess when no purchase is chosen", async () => {
     buy(daysAgo(1));
 
-    expect(await requestRefund({ reason: REASON })).toMatchObject({
-      data: { errors: { purchaseId: "Choose which purchase to refund." } },
+    await expect(requestRefund({ reason: REASON })).rejects.toMatchObject({
       init: { status: 400 },
     });
     expect(purchasesWithPendingRequest()).toEqual([]);

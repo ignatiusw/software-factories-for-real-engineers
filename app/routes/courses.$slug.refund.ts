@@ -18,9 +18,7 @@ const refundParamsSchema = z.object({
 });
 
 const refundActionSchema = z.object({
-  purchaseId: z.coerce
-    .number({ invalid_type_error: "Choose which purchase to refund." })
-    .int("Choose which purchase to refund."),
+  purchaseId: z.coerce.number().int(),
   reason: z
     .string()
     .trim()
@@ -97,6 +95,13 @@ export async function action({ params, request }: Route.ActionArgs) {
   const parsed = parseFormData(formData, refundActionSchema);
 
   if (!parsed.success) {
+    // The page fills this in, so the student has no field to correct.
+    if (parsed.errors.purchaseId) {
+      throw data("Choose which purchase to request a refund for.", {
+        status: 400,
+      });
+    }
+
     return data({ errors: parsed.errors }, { status: 400 });
   }
 
