@@ -1,3 +1,4 @@
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Outlet } from "react-router";
 import type { Route } from "./+types/layout.app";
 import { Sidebar } from "~/components/sidebar";
@@ -7,6 +8,13 @@ import { getCurrentUserId, getDevCountry } from "~/lib/session";
 import { getCountryTierInfo, COUNTRIES } from "~/lib/ppp";
 import { eq, and, or, sql, desc, exists } from "drizzle-orm";
 import { db } from "~/db";
+import { OwnBell } from "~/prototype-notifications/own-bell";
+import { PrototypeSwitcher, toVariant } from "~/prototype-notifications/switcher";
+import { readOwnFeed } from "~/prototype-notifications/build.server";
+import { readKnockFeed } from "~/prototype-notifications/knock-read.server";
+import { getLastSend } from "~/prototype-notifications/thread.server";
+
+const KnockBell = lazy(() => import("~/prototype-notifications/knock-bell"));
 import {
   users,
   courses,
@@ -188,6 +196,34 @@ function getRecentlyProgressedCourses(userId: number, limit: number = 3) {
     .all();
 }
 
+// PROTOTYPE
+async function loadPrototype(request: Request, userId: number | null) {
+  const cookie = /prototype_variant=(\w)/.exec(request.headers.get("Cookie") ?? "");
+  const variant = toVariant(
+    new URL(request.url).searchParams.get("variant") ?? cookie?.[1]
+  );
+  const start = performance.now();
+  const feed =
+    !userId || variant === "B"
+      ? null
+      : variant === "A"
+        ? readOwnFeed(userId)
+        : await readKnockFeed(userId);
+  return {
+    variant,
+    feed,
+    readMs: performance.now() - start,
+    lastSend: getLastSend(),
+    knock: userId
+      ? {
+          apiKey: process.env.KNOCK_PUBLIC_API_KEY ?? "",
+          feedId: process.env.KNOCK_FEED_CHANNEL_ID ?? "",
+          userId: `proto-${userId}`,
+        }
+      : null,
+  };
+}
+
 export async function loader({ request }: Route.LoaderArgs) {
   const users = getAllUsers();
   const currentUserId = await getCurrentUserId(request);
@@ -216,6 +252,7 @@ export async function loader({ request }: Route.LoaderArgs) {
     : [];
 
   return {
+    prototype: await loadPrototype(request, currentUserId),
     users: users.map((u) => ({ id: u.id, name: u.name, role: u.role })),
     currentUser: currentUser
       ? {
@@ -242,7 +279,10 @@ export default function AppLayout({ loaderData }: Route.ComponentProps) {
     countryTierInfo,
     countries,
     isTeamAdmin: userIsTeamAdmin,
+    prototype,
   } = loaderData;
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
 
   return (
     <div className="flex h-screen overflow-hidden">
@@ -250,6 +290,15 @@ export default function AppLayout({ loaderData }: Route.ComponentProps) {
         currentUser={currentUser}
         recentCourses={recentCourses}
         isTeamAdmin={userIsTeamAdmin}
+        bell={(isDark) =>
+          prototype.feed ? (
+            <OwnBell feed={prototype.feed} variant={prototype.variant} />
+          ) : prototype.knock && mounted ? (
+            <Suspense fallback={null}>
+              <KnockBell config={prototype.knock} isDark={isDark} />
+            </Suspense>
+          ) : null
+        }
       />
       <main className="flex-1 overflow-y-auto">
         <Outlet />
@@ -260,6 +309,11 @@ export default function AppLayout({ loaderData }: Route.ComponentProps) {
         devCountry={devCountry}
         countryTierInfo={countryTierInfo}
         countries={countries}
+      />
+      <PrototypeSwitcher
+        current={prototype.variant}
+        readMs={prototype.readMs}
+        lastSend={prototype.lastSend}
       />
       <Toaster position="bottom-right" richColors closeButton />
     </div>

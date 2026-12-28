@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import type { Route } from "./+types/courses.$slug.lessons.$lessonId";
 import { getCurrentUserId } from "~/lib/session";
 import { getAccess, requireContentAccess } from "~/lib/access.server";
+import { notifyReply } from "~/prototype-notifications/thread.server";
 import { renderComment } from "~/lib/comment-markdown.server";
 import {
   CommentThread,
@@ -900,12 +901,13 @@ export async function action({ params, request }: Route.ActionArgs) {
         if (!parsed.success) {
           return { ok: false, error: "Enter a comment before posting." };
         }
-        createComment(
+        const created = createComment(
           currentUserId,
           lessonId,
           parsed.data.parentId ?? null,
           parsed.data.body
         );
+        await notifyReply(created);
         return { ok: true };
       }
 

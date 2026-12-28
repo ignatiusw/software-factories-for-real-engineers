@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { z } from "zod";
 import type { Route } from "./+types/instructor.questions";
 import { requireInstructorOrAdmin, requireStaff } from "~/lib/access.server";
+import { notifyReply } from "~/prototype-notifications/thread.server";
 import { renderComment } from "~/lib/comment-markdown.server";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent } from "~/components/ui/card";
@@ -208,12 +209,13 @@ export async function action({ request }: Route.ActionArgs) {
   const access = await requireStaff(request, course.courseId);
 
   try {
-    createComment(
+    const created = createComment(
       access.userId!,
       question.lessonId,
       question.id,
       parsed.data.body
     );
+    await notifyReply(created);
   } catch (error) {
     if (error instanceof Error) {
       return { ok: false, error: error.message };
