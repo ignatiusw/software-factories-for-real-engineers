@@ -5,7 +5,6 @@ import {
   desc,
   eq,
   inArray,
-  isNotNull,
   isNull,
   notExists,
   sql,
@@ -206,23 +205,14 @@ export function getRefundBlock(purchase: Purchase): RefundBlock | null {
     };
   }
 
-  const claimedSeat = db
-    .select({ id: coupons.id })
-    .from(coupons)
-    .where(
-      and(
-        eq(coupons.purchaseId, purchase.id),
-        isNotNull(coupons.redeemedByUserId)
-      )
-    )
-    .get();
+  // A claimed seat belongs to whoever claimed it, so only unclaimed ones can be
+  // handed back.
+  const { isTeamPurchase, unclaimedSeats } = getRefundTerms(purchase);
 
-  // A claimed seat belongs to whoever claimed it, so the student who made the
-  // team purchase cannot hand it back.
-  if (claimedSeat) {
+  if (isTeamPurchase && unclaimedSeats === 0) {
     return {
       status: 403,
-      message: "A team purchase with a claimed seat cannot be refunded.",
+      message: "Every seat in this team purchase has been claimed.",
     };
   }
 

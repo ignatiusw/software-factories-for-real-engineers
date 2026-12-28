@@ -372,12 +372,18 @@ describe("getRefundBlock", () => {
     ).toMatch(/window has closed/);
   });
 
-  it("blocks a team purchase with a claimed seat", () => {
+  it("blocks a team purchase once every seat is claimed, but not before", () => {
     const { purchase, seatIds } = buySeats(base.user.id, 2);
     expect(getRefundBlock(purchase)).toBeNull();
 
-    claim(seatIds[0], addUser("claimer"));
-    expect(getRefundBlock(purchase)?.message).toMatch(/claimed seat/);
+    claim(seatIds[0], addUser("one"));
+    expect(getRefundBlock(purchase)).toBeNull();
+
+    claim(seatIds[1], addUser("two"));
+    expect(getRefundBlock(purchase)).toMatchObject({
+      status: 403,
+      message: "Every seat in this team purchase has been claimed.",
+    });
   });
 });
 
