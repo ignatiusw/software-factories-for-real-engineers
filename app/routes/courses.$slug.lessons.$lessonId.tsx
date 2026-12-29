@@ -1,5 +1,11 @@
 import { useState, useEffect, useCallback } from "react";
-import { Link, useFetcher, useNavigate, useSearchParams } from "react-router";
+import {
+  Link,
+  useFetcher,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+} from "react-router";
 import { toast } from "sonner";
 import type { Route } from "./+types/courses.$slug.lessons.$lessonId";
 import { getCurrentUserId } from "~/lib/session";
@@ -9,9 +15,13 @@ import {
   CommentThread,
   type RenderedComment,
 } from "~/components/comment-thread";
-import { commentAnchorId, getLinkedCommentId } from "~/lib/comment-link";
 import {
-  assertValidBody,
+  commentAnchorId,
+  getLinkedCommentId,
+  withoutLinkedCommentId,
+} from "~/lib/comment-link";
+import {
+  parseCommentBody,
   createComment,
   getCommentById,
   getCourseForLesson,
@@ -381,7 +391,7 @@ function getLessonThread(lessonId: number): ThreadComment[] {
 }
 
 function updateComment(commentId: number, userId: number, body: string) {
-  const trimmed = assertValidBody(body);
+  const trimmed = parseCommentBody(body);
 
   const existing = getCommentById(commentId);
   if (!existing) {
@@ -995,6 +1005,29 @@ function useAutoplay() {
   return [enabled, toggle] as const;
 }
 
+/**
+ * Takes the comment's ID out of the address once the linked comment is showing.
+ * Left in place, it would show "This comment was deleted." as soon as this
+ * person deleted the comment.
+ */
+function useFinishedCommentLink(isShowingDiscussion: boolean) {
+  const [searchParams] = useSearchParams();
+  const { hash } = useLocation();
+  const navigate = useNavigate();
+  const isFinished =
+    isShowingDiscussion && getLinkedCommentId(searchParams) !== null;
+
+  useEffect(() => {
+    if (!isFinished) return;
+
+    // Not setSearchParams, which would drop the anchor.
+    navigate(
+      { search: withoutLinkedCommentId(searchParams).toString(), hash },
+      { replace: true, preventScrollReset: true }
+    );
+  }, [isFinished, searchParams, hash, navigate]);
+}
+
 export default function LessonViewer({ loaderData }: Route.ComponentProps) {
   const {
     course,
@@ -1025,6 +1058,7 @@ export default function LessonViewer({ loaderData }: Route.ComponentProps) {
   const fetcher = useFetcher({ key: `mark-complete-${lesson.id}` });
   const quizFetcher = useFetcher({ key: `quiz-${lesson.id}` });
   const navigate = useNavigate();
+  useFinishedCommentLink(canViewContent && discussionNotice === null);
 
   const isMarking =
     fetcher.state !== "idle" &&

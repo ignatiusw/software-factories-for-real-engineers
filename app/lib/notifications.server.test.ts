@@ -134,6 +134,38 @@ describe("retrying a notification that Knock doesn't accept", () => {
   });
 });
 
+describe("a notification the server was down for a whole day for", () => {
+  it("is sent when the server is back", async () => {
+    setAge(DAY + HOUR);
+    await sendDueNotifications();
+
+    expect(gateway.sent).toHaveLength(1);
+    expect(countStuckNotifications()).toEqual({ waiting: 0, failed: 0 });
+  });
+
+  it("fails for good if its one try fails", async () => {
+    gateway.behavior = "fail";
+    setAge(DAY + HOUR);
+    await sendDueNotifications();
+    expect(countStuckNotifications()).toEqual({ waiting: 0, failed: 1 });
+
+    setAge(DAY + 3 * HOUR);
+    await sendDueNotifications();
+    expect(gateway.sent).toHaveLength(1);
+  });
+
+  it("is not tried again if it was tried before the server went down", async () => {
+    gateway.behavior = "fail";
+    await sendDueNotifications();
+
+    setAge(DAY + HOUR);
+    await sendDueNotifications();
+
+    expect(gateway.sent).toHaveLength(1);
+    expect(countStuckNotifications()).toEqual({ waiting: 0, failed: 1 });
+  });
+});
+
 describe("a send that is still going", () => {
   /** Starts a send that ends only when told to. */
   function startSlowSend() {
@@ -175,6 +207,17 @@ describe("a send that is still going", () => {
     expect(gateway.sent).toHaveLength(1);
   });
 
+  it("is not given up on until it has failed", async () => {
+    setAge(DAY + HOUR);
+    const slow = startSlowSend();
+
+    await sendDueNotifications();
+    expect(countStuckNotifications()).toEqual({ waiting: 1, failed: 0 });
+
+    await slow.failNow();
+    expect(countStuckNotifications()).toEqual({ waiting: 0, failed: 1 });
+  });
+
   it("is tried again once it has failed", async () => {
     const slow = startSlowSend();
     setAge(3 * HOUR);
@@ -199,6 +242,6 @@ describe("a notification that failed for good", () => {
     setAge(8 * DAY);
     await sendDueNotifications();
     expect(countStuckNotifications()).toEqual({ waiting: 0, failed: 0 });
-    expect(gateway.sent).toEqual([]);
+    expect(gateway.sent).toHaveLength(1);
   });
 });

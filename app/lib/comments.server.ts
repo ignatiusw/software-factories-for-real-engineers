@@ -29,7 +29,7 @@ export function getCourseForLesson(lessonId: number) {
 }
 
 /** Returns the body as it should be saved, or throws if it can't be. */
-export function assertValidBody(body: string) {
+export function parseCommentBody(body: string) {
   const trimmed = body.trim();
   if (trimmed.length < MIN_COMMENT_LENGTH) {
     throw new Error("Comment cannot be empty");
@@ -53,7 +53,7 @@ export function createComment(
   parentId: number | null,
   body: string
 ) {
-  const trimmed = assertValidBody(body);
+  const trimmed = parseCommentBody(body);
 
   const course = getCourseForLesson(lessonId);
   if (!course) {

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "~/db/schema";
-import { setCurrentUserId } from "~/lib/session";
+import { requestAs } from "~/test/requests";
 import { createTestDb, seedBaseData } from "~/test/setup";
 
 let testDb: ReturnType<typeof createTestDb>;
@@ -60,33 +60,12 @@ function addComment(
     .get().id;
 }
 
-async function argsFor(
-  userId: number | null,
-  path: string,
-  form?: Record<string, string>
-) {
-  const url = `http://localhost${path}`;
-  const headers = new Headers();
-  if (userId !== null) {
-    const setCookie = await setCurrentUserId(new Request(url), userId);
-    headers.set("Cookie", setCookie.split(";")[0]);
-  }
-  return {
-    request: new Request(url, {
-      headers,
-      ...(form && { method: "POST", body: new URLSearchParams(form) }),
-    }),
-    url: new URL(url),
-    context: {} as never,
-  };
-}
-
 const lessonArgs = async (
   userId: number | null,
   form?: Record<string, string>,
   id = lessonId
 ) => ({
-  ...(await argsFor(userId, `/courses/test-course/lessons/${id}`, form)),
+  ...(await requestAs(userId, `/courses/test-course/lessons/${id}`, { form })),
   params: { slug: "test-course", lessonId: String(id) },
   pattern: "/courses/:slug/lessons/:lessonId" as const,
 });
@@ -95,7 +74,7 @@ const questionsArgs = async (
   userId: number | null,
   form?: Record<string, string>
 ) => ({
-  ...(await argsFor(userId, "/instructor/questions", form)),
+  ...(await requestAs(userId, "/instructor/questions", { form })),
   params: {},
   pattern: "/instructor/questions" as const,
 });

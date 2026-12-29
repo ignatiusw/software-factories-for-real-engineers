@@ -1,4 +1,4 @@
-import { NotificationType } from "~/db/schema";
+import { NotificationType, RefundStatus } from "~/db/schema";
 import type { NotificationEvent } from "~/lib/notification-events";
 
 // ─── Knock gateway ───
@@ -29,7 +29,7 @@ function renderEmail(event: NotificationEvent) {
         body: [
           `Hi ${data.studentName},`,
           "",
-          data.decision === "approved"
+          data.decision === RefundStatus.Approved
             ? `We have approved your refund request for "${data.courseTitle}". Your refund is ${data.amountRefunded}.`
             : `We have declined your refund request for "${data.courseTitle}".`,
           ...(data.declineReason ? ["", `Reason: ${data.declineReason}`] : []),

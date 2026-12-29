@@ -4,8 +4,8 @@ import { createRoutesStub } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
 import * as schema from "~/db/schema";
-import { setCurrentUserId } from "~/lib/session";
 import { createTestKnockGateway } from "~/test/knock-gateway";
+import { requestAs } from "~/test/requests";
 import { createTestDb, seedBaseData } from "~/test/setup";
 
 let testDb: ReturnType<typeof createTestDb>;
@@ -25,53 +25,41 @@ vi.mock("~/lib/knock-gateway.server", () => ({
 
 import { sendDueNotifications } from "~/lib/notifications.server";
 import { refundRequestPath } from "~/lib/refund-links";
+import type { Route } from "./+types/admin.refunds";
 import AdminRefunds, { action, loader } from "./admin.refunds";
 
-const PAGE_URL = "http://localhost/admin/refunds";
+const PAGE = "/admin/refunds";
 
 let base: ReturnType<typeof seedBaseData>;
 let adminId: number;
 let otherAdminId: number;
 let refundId: number;
 
-async function requestAs(
+const routeArgs = async (
   userId: number | null,
-  form?: Record<string, string>,
-  path = "/admin/refunds"
-) {
-  const url = new URL(path, PAGE_URL);
-  const headers = new Headers();
-  if (userId !== null) {
-    const setCookie = await setCurrentUserId(new Request(PAGE_URL), userId);
-    headers.set("Cookie", setCookie.split(";")[0]);
-  }
-  return new Request(url, {
-    headers,
-    ...(form && { method: "POST", body: new URLSearchParams(form) }),
-  });
-}
-
-function routeArgs(request: Request) {
-  return {
-    request,
-    url: new URL(request.url),
-    params: {},
-    pattern: "/admin/refunds" as const,
-    context: {} as never,
-  };
-}
-
-const load = async (userId: number | null) =>
-  loader(routeArgs(await requestAs(userId)));
+  path: string,
+  form?: Record<string, string>
+) => ({
+  ...(await requestAs(userId, path, { form })),
+  params: {},
+  pattern: "/admin/refunds" as const,
+});
 
 const follow = async (userId: number | null, path: string) =>
-  loader(routeArgs(await requestAs(userId, undefined, path)));
+  loader(await routeArgs(userId, path));
+
+const load = (userId: number | null) => follow(userId, PAGE);
+
+// createRoutesStub gives a component the same props the app does, but its types
+// don't say so.
+const AdminRefundsPage = (props: Route.ComponentProps) =>
+  createElement(AdminRefunds, props);
 
 /** The page's text, as someone following the link reads it. */
 async function readPage(userId: number, path: string) {
   const loaderData = await follow(userId, path);
   const Stub = createRoutesStub([
-    { id: "refunds", path: "/admin/refunds", Component: AdminRefunds as never },
+    { id: "refunds", path: PAGE, Component: AdminRefundsPage },
   ]);
   const html = renderToString(
     createElement(Stub, {
@@ -86,7 +74,30 @@ async function readPage(userId: number, path: string) {
 }
 
 const decide = async (userId: number | null, form: Record<string, string>) =>
-  action(routeArgs(await requestAs(userId, form)));
+  action(await routeArgs(userId, PAGE, form));
+
+const approveAs = (userId: number | null, amount = "50") =>
+  decide(userId, { intent: "approve", refundId: String(refundId), amount });
+
+const declineAs = (userId: number | null) =>
+  decide(userId, {
+    intent: "decline",
+    refundId: String(refundId),
+    declineReason: "Please try module two first",
+  });
+
+const approve = (amount?: string) => approveAs(adminId, amount);
+const decline = () => declineAs(adminId);
+
+const nonAdmins = [
+  {
+    who: "the course's instructor",
+    id: () => base.instructor.id,
+    status: 403,
+  },
+  { who: "the student", id: () => base.user.id, status: 403 },
+  { who: "a signed-out visitor", id: () => null, status: 401 },
+];
 
 beforeEach(() => {
   vi.spyOn(console, "log").mockImplementation(() => {});
@@ -127,35 +138,17 @@ beforeEach(() => {
     .get().id;
 });
 
-describe("who can decide refund requests", () => {
-  const nonAdmins = [
-    {
-      who: "the course's instructor",
-      id: () => base.instructor.id,
-      status: 403,
-    },
-    { who: "the student", id: () => base.user.id, status: 403 },
-    { who: "a signed-out visitor", id: () => null, status: 401 },
-  ];
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
+describe("who can decide refund requests", () => {
   it.each(nonAdmins)("refuses $who", async ({ id, status }) => {
     const refused = { init: { status } };
 
     await expect(load(id())).rejects.toMatchObject(refused);
-    await expect(
-      decide(id(), {
-        intent: "approve",
-        refundId: String(refundId),
-        amount: "79",
-      })
-    ).rejects.toMatchObject(refused);
-    await expect(
-      decide(id(), {
-        intent: "decline",
-        refundId: String(refundId),
-        declineReason: "Please try module two first",
-      })
-    ).rejects.toMatchObject(refused);
+    await expect(approveAs(id(), "79")).rejects.toMatchObject(refused);
+    await expect(declineAs(id())).rejects.toMatchObject(refused);
 
     // Still pending, so none of those attempts decided it.
     expect((await load(adminId)).requests.map((row) => row.id)).toEqual([
@@ -164,33 +157,37 @@ describe("who can decide refund requests", () => {
   });
 
   it("lets an admin approve", async () => {
-    expect(
-      await decide(adminId, {
-        intent: "approve",
-        refundId: String(refundId),
-        amount: "49.99",
-      })
-    ).toEqual({ success: "Refund request approved." });
+    expect(await approve("49.99")).toEqual({
+      success: "Refund request approved.",
+    });
     expect((await load(adminId)).requests).toEqual([]);
   });
 
   it("lets an admin decline", async () => {
-    expect(
-      await decide(adminId, {
-        intent: "decline",
-        refundId: String(refundId),
-        declineReason: "Please try module two first",
-      })
-    ).toEqual({ success: "Refund request declined." });
+    expect(await decline()).toEqual({ success: "Refund request declined." });
     expect((await load(adminId)).requests).toEqual([]);
   });
+});
+
+it("gives a request's dates in the same time zone everywhere", async () => {
+  // Still Dec 28 in Los Angeles.
+  testDb
+    .update(schema.refunds)
+    .set({ requestedAt: "2026-12-29T02:00:00.000Z" })
+    .run();
+  vi.stubEnv("TZ", "America/Los_Angeles");
+  expect(new Date("2026-12-29T02:00:00Z").getDate()).toBe(28);
+
+  expect(await readPage(adminId, "/admin/refunds")).toContain(
+    "Requested Dec 29, 2026"
+  );
 });
 
 describe("following a link to a refund request", () => {
   it("points the page at a pending request", async () => {
     const page = await follow(adminId, refundRequestPath(refundId));
 
-    expect(page.linkedRequest).toEqual({ status: "pending", id: refundId });
+    expect(page.linkedRequest).toEqual({ kind: "pending", id: refundId });
     expect(page.requests.map((row) => row.id)).toEqual([refundId]);
   });
 
@@ -203,21 +200,8 @@ describe("following a link to a refund request", () => {
       return () => vi.useRealTimers();
     });
 
-    const approve = () =>
-      decide(adminId, {
-        intent: "approve",
-        refundId: String(refundId),
-        amount: "49",
-      });
-    const decline = () =>
-      decide(adminId, {
-        intent: "decline",
-        refundId: String(refundId),
-        declineReason: "Please try module two first",
-      });
-
     it("says who approved it and how much was refunded", async () => {
-      await approve();
+      await approve("49");
       const path = refundRequestPath(refundId);
 
       expect(await readPage(otherAdminId, path)).toContain(
@@ -238,6 +222,18 @@ describe("following a link to a refund request", () => {
       expect(await readPage(adminId, path)).toContain(
         "You declined Test User's refund request for Test Course on Dec 29. Reason: Please try module two first"
       );
+    });
+
+    it("gives the same date whatever time zone the page is drawn in", async () => {
+      // Still Dec 28 in Los Angeles.
+      vi.setSystemTime("2026-12-29T02:00:00Z");
+      vi.stubEnv("TZ", "America/Los_Angeles");
+      expect(new Date().getDate()).toBe(28);
+      await decline();
+
+      expect(
+        await readPage(otherAdminId, refundRequestPath(refundId))
+      ).toContain("on Dec 29.");
     });
 
     it("says nothing without a link", async () => {
@@ -263,26 +259,12 @@ describe("following a link to a refund request", () => {
     }
   );
 
-  it.each([
-    { who: "an instructor", id: () => base.instructor.id, status: 403 },
-    { who: "the student", id: () => base.user.id, status: 403 },
-    { who: "a signed-out visitor", id: () => null, status: 401 },
-  ])("still refuses $who", async ({ id, status }) => {
+  it.each(nonAdmins)("still refuses $who", async ({ id, status }) => {
     await expect(
       follow(id(), refundRequestPath(refundId))
     ).rejects.toMatchObject({ init: { status } });
   });
 });
-
-const approve = (amount = "50") =>
-  decide(adminId, { intent: "approve", refundId: String(refundId), amount });
-
-const decline = () =>
-  decide(adminId, {
-    intent: "decline",
-    refundId: String(refundId),
-    declineReason: "Please try module two first",
-  });
 
 // Long enough for a kept notification to be due again.
 const HOUR = 3_600_000;
