@@ -2,6 +2,7 @@ import { Link } from "react-router";
 import type { Route } from "./+types/courses.$slug.$moduleId";
 import { getCurrentUserId } from "~/lib/session";
 import { db } from "~/db";
+import { lessonOutlineColumns } from "~/lib/lesson-outline";
 import {
   categories,
   courses,
@@ -12,7 +13,7 @@ import {
   users,
   LessonProgressStatus,
 } from "~/db/schema";
-import { and, eq, or } from "drizzle-orm";
+import { and, eq, or, sql } from "drizzle-orm";
 import { Card, CardContent, CardHeader } from "~/components/ui/card";
 import { Button } from "~/components/ui/button";
 import { Skeleton } from "~/components/ui/skeleton";
@@ -81,7 +82,7 @@ function getCourseWithDetails(id: number) {
   const courseLessons =
     moduleIds.length > 0
       ? db
-          .select()
+          .select(lessonOutlineColumns)
           .from(lessons)
           .where(or(...moduleIds.map((mid) => eq(lessons.moduleId, mid)))!)
           .orderBy(lessons.position)
@@ -102,7 +103,10 @@ function getModuleWithLessons(id: number) {
   if (!mod) return null;
 
   const moduleLessons = db
-    .select()
+    .select({
+      ...lessonOutlineColumns,
+      hasVideo: sql`coalesce(${lessons.videoUrl}, '') <> ''`.mapWith(Boolean),
+    })
     .from(lessons)
     .where(eq(lessons.moduleId, id))
     .orderBy(lessons.position)
@@ -358,7 +362,6 @@ export default function ModuleDetail({ loaderData }: Route.ComponentProps) {
             const status = lessonProgressMap[lesson.id];
             const isCompleted = status === LessonProgressStatus.Completed;
             const isInProgress = status === LessonProgressStatus.InProgress;
-            const hasVideo = !!lesson.videoUrl;
 
             const content = (
               <div className="flex items-center gap-3 rounded-md px-3 py-3 text-sm">
@@ -375,7 +378,7 @@ export default function ModuleDetail({ loaderData }: Route.ComponentProps) {
                 )}
                 <span className="flex-1">{lesson.title}</span>
                 <div className="flex items-center gap-2">
-                  {hasVideo ? (
+                  {lesson.hasVideo ? (
                     <Video className="size-3.5 text-muted-foreground" />
                   ) : (
                     <FileText className="size-3.5 text-muted-foreground" />
