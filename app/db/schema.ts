@@ -39,6 +39,7 @@ export enum RefundStatus {
 
 export enum NotificationType {
   RefundDecision = "refund_decision",
+  NewQuestion = "new_question",
 }
 
 export enum TeamMemberRole {

@@ -65,7 +65,7 @@ function createRealGateway(settings: NotificationSettings): KnockGateway {
     async send({ idempotencyKey, recipient, ...event }) {
       const prefix = readKnockPrefix(settings);
       const idFor = (id: number) => `${prefix}${id}`;
-      const { workflow, data } = toKnockMessage(event, {
+      const { workflow, data, cancellationKey } = toKnockMessage(event, {
         idFor,
         urlFor: (path) => new URL(path, settings.appUrl).href,
       });
@@ -85,6 +85,7 @@ function createRealGateway(settings: NotificationSettings): KnockGateway {
               from_address: settings.fromAddress,
               reply_to_address: settings.replyToAddress,
             },
+            cancellation_key: cancellationKey,
           },
           { idempotencyKey, signal }
         )
