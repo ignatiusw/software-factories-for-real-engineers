@@ -22,6 +22,42 @@ const refundDecisionSchema = z.object({
   }),
 });
 
+const refundRequestSchema = z.object({
+  type: z.literal(NotificationType.RefundRequest),
+  // Never add the student's reason: it stays in Cadence.
+  data: z.object({
+    refundRequestId: z.number().int(),
+    studentName: z.string(),
+    courseTitle: z.string(),
+    /** Formatted, like "$49.00". */
+    maxRefund: z.string(),
+  }),
+});
+
+const refundReceiptSchema = z.object({
+  type: z.literal(NotificationType.RefundReceipt),
+  data: z.object({
+    refundRequestId: z.number().int(),
+    studentName: z.string(),
+    courseTitle: z.string(),
+    /** Formatted, like "$49.00". */
+    amountPaid: z.string(),
+    /** The most that can be refunded, in sentences. Null if nothing was paid. */
+    maxRefundNote: z.string().nullable(),
+    /** What any refund would end, as a sentence. Null if nothing. */
+    consequence: z.string().nullable(),
+  }),
+});
+
+const seatClaimedSchema = z.object({
+  type: z.literal(NotificationType.SeatClaimed),
+  data: z.object({
+    teamPurchaseId: z.number().int(),
+    claimantName: z.string(),
+    courseTitle: z.string(),
+  }),
+});
+
 /** What a Notification about a comment carries, whichever type it is. */
 const commentDataSchema = z.object({
   commentId: z.number().int(),
@@ -46,6 +82,9 @@ const newQuestionSchema = z.object({
 
 export const notificationEventSchema = z.discriminatedUnion("type", [
   refundDecisionSchema,
+  refundRequestSchema,
+  refundReceiptSchema,
+  seatClaimedSchema,
   newQuestionSchema,
 ]);
 

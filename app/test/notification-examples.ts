@@ -50,6 +50,52 @@ export const NOTIFICATION_EXAMPLES: {
       },
     },
   ],
+  [NotificationType.RefundRequest]: [
+    {
+      type: NotificationType.RefundRequest,
+      data: {
+        refundRequestId: 7,
+        studentName: HOSTILE_TEXT,
+        courseTitle: HOSTILE_TEXT,
+        maxRefund: "$49.00",
+      },
+    },
+  ],
+  [NotificationType.RefundReceipt]: [
+    {
+      type: NotificationType.RefundReceipt,
+      data: {
+        refundRequestId: 7,
+        studentName: HOSTILE_TEXT,
+        courseTitle: HOSTILE_TEXT,
+        amountPaid: "$49.00",
+        maxRefundNote: "The most that can be refunded is $49.00.",
+        consequence:
+          "Any refund, even a partial one, ends the access this purchase paid for.",
+      },
+    },
+    {
+      type: NotificationType.RefundReceipt,
+      data: {
+        refundRequestId: 7,
+        studentName: HOSTILE_TEXT,
+        courseTitle: HOSTILE_TEXT,
+        amountPaid: "Free",
+        maxRefundNote: null,
+        consequence: null,
+      },
+    },
+  ],
+  [NotificationType.SeatClaimed]: [
+    {
+      type: NotificationType.SeatClaimed,
+      data: {
+        teamPurchaseId: 7,
+        claimantName: HOSTILE_TEXT,
+        courseTitle: HOSTILE_TEXT,
+      },
+    },
+  ],
   [NotificationType.NewQuestion]: [
     { type: NotificationType.NewQuestion, data: comment },
   ],

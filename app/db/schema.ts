@@ -39,6 +39,10 @@ export enum RefundStatus {
 
 export enum NotificationType {
   RefundDecision = "refund_decision",
+  RefundRequest = "refund_request",
+  // Not a Notification (see GLOSSARY.md), but saved and sent the same way.
+  RefundReceipt = "refund_receipt",
+  SeatClaimed = "seat_claimed",
   NewQuestion = "new_question",
 }
 
