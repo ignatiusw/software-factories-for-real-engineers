@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
-import { Link, useFetcher, useNavigate } from "react-router";
+import { Link, useFetcher, useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import type { Route } from "./+types/courses.$slug.lessons.$lessonId";
 import { getCurrentUserId } from "~/lib/session";
@@ -9,6 +9,7 @@ import {
   CommentThread,
   type RenderedComment,
 } from "~/components/comment-thread";
+import { commentAnchorId, getLinkedCommentId } from "~/lib/comment-link";
 import {
   assertValidBody,
   createComment,
@@ -47,6 +48,7 @@ import {
   Clock,
   Github,
   HelpCircle,
+  Info,
   Lock,
   MapPin,
   PlayCircle,
@@ -106,6 +108,8 @@ type ThreadComment = {
   author: CommentAuthor;
   replies: ThreadComment[];
 };
+
+type DiscussionNoticeReason = "deleted" | "no-access" | "signed-out";
 
 function getCourseBySlug(slug: string) {
   return db.select().from(courses).where(eq(courses.slug, slug)).get();
@@ -630,6 +634,14 @@ function flattenCourseLessons(course: {
   return flat;
 }
 
+function isShowing(thread: ThreadComment[], commentId: number): boolean {
+  return thread.some(
+    (comment) =>
+      (comment.id === commentId && !comment.deleted) ||
+      isShowing(comment.replies, commentId)
+  );
+}
+
 export async function loader({ params, request }: Route.LoaderArgs) {
   const slug = params.slug;
   const lessonId = Number(params.lessonId);
@@ -713,9 +725,23 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   // Comments are confidential to the course: only people who can read the
   // lesson can read the discussion on it.
   const instructor = getUserById(course.instructorId);
-  const comments = canViewContent
-    ? await renderThread(getLessonThread(lessonId))
-    : [];
+  const thread = canViewContent ? getLessonThread(lessonId) : [];
+  const comments = await renderThread(thread);
+
+  const linkedCommentId = getLinkedCommentId(new URL(request.url).searchParams);
+  let discussionNotice: DiscussionNoticeReason | null = null;
+  // Someone blocked by country sees the Access Restricted page instead.
+  if (linkedCommentId !== null && !pppBlocked) {
+    // Decide on access before looking for the comment, so that the answer never
+    // tells people without access whether it exists.
+    if (!currentUserId) {
+      discussionNotice = "signed-out";
+    } else if (!canViewContent) {
+      discussionNotice = "no-access";
+    } else if (!isShowing(thread, linkedCommentId)) {
+      discussionNotice = "deleted";
+    }
+  }
 
   // Render lesson content from Markdown to HTML server-side
   const contentHtml =
@@ -818,6 +844,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     pppBlockedCountry,
     pppPurchaseCountry,
     comments,
+    discussionNotice,
     canViewContent,
     canModerate: access.isStaff,
     instructorName: instructor?.name ?? "your instructor",
@@ -989,6 +1016,7 @@ export default function LessonViewer({ loaderData }: Route.ComponentProps) {
     pppBlockedCountry,
     pppPurchaseCountry,
     comments,
+    discussionNotice,
     canViewContent,
     canModerate,
     instructorName,
@@ -1206,6 +1234,8 @@ export default function LessonViewer({ loaderData }: Route.ComponentProps) {
             </div>
           )}
 
+          {discussionNotice && <DiscussionNotice reason={discussionNotice} />}
+
           {/* Questions & Discussion — confidential to people with access */}
           {canViewContent && (
             <CommentThread
@@ -1266,6 +1296,30 @@ export default function LessonViewer({ loaderData }: Route.ComponentProps) {
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+const DISCUSSION_NOTICES: Record<DiscussionNoticeReason, string> = {
+  deleted: "This comment was deleted.",
+  "no-access": "You no longer have access to this discussion.",
+  "signed-out": "Sign in to see this discussion.",
+};
+
+/** Stands in for a linked comment that can't be shown. */
+function DiscussionNotice({ reason }: { reason: DiscussionNoticeReason }) {
+  const [searchParams] = useSearchParams();
+  const commentId = getLinkedCommentId(searchParams);
+
+  return (
+    <div
+      // Takes the comment's anchor, so the link scrolls here instead.
+      id={commentId === null ? undefined : commentAnchorId(commentId)}
+      role="status"
+      className="mb-8 flex scroll-mt-6 items-center gap-3 rounded-lg border bg-muted p-4 text-sm"
+    >
+      <Info className="size-4 shrink-0 text-muted-foreground" />
+      {DISCUSSION_NOTICES[reason]}
     </div>
   );
 }
