@@ -44,7 +44,7 @@ import { formatPrice } from "~/lib/utils";
 function saveNotification(
   recipientId: number,
   event: NotificationEvent,
-  subject: { commentId: number } | { refundId: number }
+  subject?: { commentId: number } | { refundId: number }
 ) {
   const recipient = db
     .select({ email: users.email })
@@ -172,6 +172,40 @@ export function saveRefundDecisionNotification(
     },
     { refundId }
   );
+}
+
+/**
+ * Tells the buyer of a team purchase that someone claimed one of its seats,
+ * unless they claimed it themselves.
+ */
+export function saveSeatClaimedNotification(
+  purchaseId: number,
+  claimantId: number
+) {
+  const purchase = db
+    .select({ buyerId: purchases.userId, courseTitle: courses.title })
+    .from(purchases)
+    .innerJoin(courses, eq(purchases.courseId, courses.id))
+    .where(eq(purchases.id, purchaseId))
+    .get();
+  if (!purchase) throw new Error(`Purchase ${purchaseId} not found.`);
+  if (purchase.buyerId === claimantId) return;
+
+  const claimant = db
+    .select({ name: users.name })
+    .from(users)
+    .where(eq(users.id, claimantId))
+    .get();
+  if (!claimant) throw new Error(`User ${claimantId} not found.`);
+
+  saveNotification(purchase.buyerId, {
+    type: NotificationType.SeatClaimed,
+    data: {
+      teamPurchaseId: purchaseId,
+      claimantName: claimant.name,
+      courseTitle: purchase.courseTitle,
+    },
+  });
 }
 
 // ─── Sending ───

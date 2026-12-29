@@ -60,7 +60,7 @@ Promoting doesn't copy any of these. Do them for Development and again for Produ
 - [ ] Sandbox mode on the Resend channel: **on** in Development, **off** in Production
 - [ ] Enhanced security on, with a signing key generated
 - [ ] That environment's settings from the table above
-- [ ] The wait variables. If one is missing, emails go out at once, ungrouped
+- [ ] The wait variables. If one is missing, emails and Seat rows go out at once, ungrouped
 
   | Variable | Default | Development |
   | --- | --- | --- |

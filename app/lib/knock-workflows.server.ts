@@ -11,6 +11,10 @@ import {
   refundRequestLog,
   refundRequestMessage,
 } from "~/lib/knock-workflows/refund-request.server";
+import {
+  seatClaimedLog,
+  seatClaimedMessage,
+} from "~/lib/knock-workflows/seat-claimed.server";
 import type { NotificationEvent } from "~/lib/notification-events";
 
 // ─── Knock workflows ───
@@ -48,6 +52,8 @@ export function toKnockMessage(
       return refundRequestMessage(event.data, context);
     case NotificationType.RefundReceipt:
       return refundReceiptMessage(event.data, context);
+    case NotificationType.SeatClaimed:
+      return seatClaimedMessage(event.data, context);
   }
 }
 
@@ -60,5 +66,7 @@ export function toLogText(event: NotificationEvent): string {
       return refundRequestLog(event.data);
     case NotificationType.RefundReceipt:
       return refundReceiptLog(event.data);
+    case NotificationType.SeatClaimed:
+      return seatClaimedLog(event.data);
   }
 }
