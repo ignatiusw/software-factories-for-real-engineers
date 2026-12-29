@@ -80,12 +80,18 @@ const newQuestionSchema = z.object({
   data: commentDataSchema,
 });
 
+const newReplySchema = z.object({
+  type: z.literal(NotificationType.NewReply),
+  data: commentDataSchema,
+});
+
 export const notificationEventSchema = z.discriminatedUnion("type", [
   refundDecisionSchema,
   refundRequestSchema,
   refundReceiptSchema,
   seatClaimedSchema,
   newQuestionSchema,
+  newReplySchema,
 ]);
 
 export type NotificationEvent = z.infer<typeof notificationEventSchema>;

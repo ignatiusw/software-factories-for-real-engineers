@@ -99,4 +99,7 @@ export const NOTIFICATION_EXAMPLES: {
   [NotificationType.NewQuestion]: [
     { type: NotificationType.NewQuestion, data: comment },
   ],
+  [NotificationType.NewReply]: [
+    { type: NotificationType.NewReply, data: { ...comment, threadId: 30 } },
+  ],
 };

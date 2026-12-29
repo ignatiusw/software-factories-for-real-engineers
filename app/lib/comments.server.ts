@@ -3,6 +3,7 @@ import { db } from "~/db";
 import { comments, courses, lessons, modules } from "~/db/schema";
 import {
   saveQuestionNotification,
+  saveReplyNotifications,
   sendDueNotificationsInBackground,
 } from "~/lib/notifications.server";
 import { MIN_COMMENT_LENGTH, MAX_COMMENT_LENGTH } from "~/lib/comments";
@@ -88,6 +89,7 @@ export function createComment(
         .returning()
         .get();
       if (parentId === null) saveQuestionNotification(saved.id);
+      else saveReplyNotifications(saved.id);
       return saved;
     },
     { behavior: "immediate" }

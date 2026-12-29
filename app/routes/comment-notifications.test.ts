@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import * as schema from "~/db/schema";
 import { createTestKnockGateway } from "~/test/knock-gateway";
 import { requestAs } from "~/test/requests";
@@ -22,6 +22,7 @@ vi.mock("~/lib/knock-gateway.server", () => ({
 
 import { sendDueNotifications } from "~/lib/notifications.server";
 import { action, loader } from "./courses.$slug.lessons.$lessonId";
+import { action as questionsAction } from "./instructor.questions";
 
 let base: ReturnType<typeof seedBaseData>;
 let adminId: number;
@@ -182,6 +183,243 @@ describe("a new Question", () => {
     expect(await ask(base.user.id)).toMatchObject({ ok: false });
 
     expect(await discussion()).toEqual([]);
+    expect(gateway.sent).toEqual([]);
+  });
+});
+
+describe("a new Reply", () => {
+  let questionId: number;
+
+  /** Someone new who can post on the course. */
+  function addStudent(name: string) {
+    const { id } = testDb
+      .insert(schema.users)
+      .values({
+        name,
+        email: `${name.toLowerCase()}@example.com`,
+        role: schema.UserRole.Student,
+      })
+      .returning()
+      .get();
+    testDb
+      .insert(schema.enrollments)
+      .values({ userId: id, courseId: base.course.id })
+      .run();
+    return id;
+  }
+
+  const endEnrollment = (userId: number) =>
+    testDb
+      .delete(schema.enrollments)
+      .where(
+        and(
+          eq(schema.enrollments.userId, userId),
+          eq(schema.enrollments.courseId, base.course.id)
+        )
+      )
+      .run();
+
+  const replyOnLesson = (userId: number, body = "Try this.") =>
+    submit(userId, {
+      intent: "create-comment",
+      parentId: String(questionId),
+      body,
+    });
+
+  const replyOnQuestionsPage = async (userId: number, body = "Try this.") =>
+    questionsAction({
+      ...(await requestAs(userId, "/instructor/questions", {
+        form: { intent: "reply", commentId: String(questionId), body },
+      })),
+      params: {},
+      pattern: "/instructor/questions",
+    });
+
+  const deleteAs = (userId: number, commentId: number) =>
+    submit(userId, { intent: "delete-comment", commentId: String(commentId) });
+
+  const replies = async () =>
+    (await discussion()).find(({ id }) => id === questionId)?.replies ?? [];
+
+  /** Who has been notified since the last `gateway.sent.length = 0`. */
+  const notified = () =>
+    gateway.sent.map(({ recipient }) => recipient.id).sort((a, b) => a - b);
+
+  const ids = (...userIds: number[]) => userIds.sort((a, b) => a - b);
+
+  beforeEach(async () => {
+    await ask(base.user.id);
+    [{ id: questionId }] = await discussion();
+    gateway.sent.length = 0;
+  });
+
+  // Only the instructor and admins can post from the Questions page.
+  describe.each([
+    { page: "the lesson page", reply: replyOnLesson },
+    { page: "the Questions page", reply: replyOnQuestionsPage },
+  ])("from $page", ({ reply }) => {
+    it("notifies the person who asked, with a link to the Reply", async () => {
+      expect(await reply(base.instructor.id, "Try **this**.")).toEqual({
+        ok: true,
+      });
+
+      const [{ id }] = await replies();
+      expect(gateway.sent).toEqual([
+        {
+          idempotencyKey: expect.stringMatching(/^[0-9a-f-]{36}$/),
+          recipient: { id: base.user.id, email: "test@example.com" },
+          type: "new_reply",
+          data: {
+            commentId: id,
+            threadId: questionId,
+            courseId: base.course.id,
+            authorName: "Test Instructor",
+            lessonTitle: "Lesson One",
+            courseTitle: "Test Course",
+            quote: "Try this.",
+            commentPath: `/courses/test-course/lessons/${lessonId}?comment=${id}#comment-${id}`,
+          },
+        },
+      ]);
+    });
+
+    it("notifies each person in the Thread once, but not its author", async () => {
+      const omar = addStudent("Omar");
+      await replyOnLesson(omar);
+      await replyOnLesson(omar);
+      await replyOnLesson(base.user.id);
+      await replyOnLesson(adminId);
+      gateway.sent.length = 0;
+
+      await reply(adminId);
+
+      expect(notified()).toEqual(ids(base.user.id, omar));
+    });
+
+    it("notifies the instructor and admins only once they join", async () => {
+      await reply(adminId);
+      expect(notified()).toEqual([base.user.id]);
+
+      await replyOnLesson(base.instructor.id);
+      gateway.sent.length = 0;
+      await reply(adminId);
+      expect(notified()).toEqual(ids(base.user.id, base.instructor.id));
+
+      gateway.sent.length = 0;
+      await reply(base.instructor.id);
+      expect(notified()).toEqual(ids(base.user.id, adminId));
+    });
+
+    it("leaves out people whose only comments are deleted", async () => {
+      const omar = addStudent("Omar");
+      const lena = addStudent("Lena");
+      await replyOnLesson(omar);
+      await replyOnLesson(lena);
+      await replyOnLesson(lena);
+      const [omars, lenas] = await replies();
+      await deleteAs(omar, omars.id);
+      await deleteAs(lena, lenas.id);
+      gateway.sent.length = 0;
+
+      await reply(base.instructor.id);
+
+      expect(notified()).toEqual(ids(base.user.id, lena));
+    });
+
+    it("leaves out the person who asked if they deleted the Question", async () => {
+      const omar = addStudent("Omar");
+      await replyOnLesson(omar);
+      await deleteAs(base.user.id, questionId);
+      gateway.sent.length = 0;
+
+      await reply(base.instructor.id);
+
+      expect(notified()).toEqual([omar]);
+    });
+
+    it("leaves out people whose Enrollment has ended", async () => {
+      const omar = addStudent("Omar");
+      await replyOnLesson(omar);
+      endEnrollment(omar);
+      gateway.sent.length = 0;
+
+      await reply(base.instructor.id);
+
+      expect(notified()).toEqual([base.user.id]);
+    });
+
+    it("leaves out people enrolled only in another course", async () => {
+      const { id: otherCourseId } = testDb
+        .insert(schema.courses)
+        .values({
+          title: "Other Course",
+          slug: "other-course",
+          description: "Another course",
+          salesCopy: "Sales copy.",
+          instructorId: base.instructor.id,
+          categoryId: base.category.id,
+          status: schema.CourseStatus.Published,
+        })
+        .returning()
+        .get();
+      endEnrollment(base.user.id);
+      testDb
+        .insert(schema.enrollments)
+        .values({ userId: base.user.id, courseId: otherCourseId })
+        .run();
+
+      await reply(base.instructor.id);
+
+      expect(notified()).toEqual([]);
+    });
+
+    it("leaves out people in the lesson's other Threads", async () => {
+      const omar = addStudent("Omar");
+      await ask(omar);
+      gateway.sent.length = 0;
+
+      await reply(base.instructor.id);
+
+      expect(notified()).toEqual([base.user.id]);
+    });
+
+    it("isn't posted when a notification can't be saved", async () => {
+      testDb.run(
+        sql`CREATE TRIGGER refuse_save BEFORE INSERT ON pending_notifications
+            BEGIN SELECT RAISE(ABORT, 'disk full'); END`
+      );
+
+      expect(await reply(base.instructor.id)).toMatchObject({ ok: false });
+
+      expect(await replies()).toEqual([]);
+      expect(gateway.sent).toEqual([]);
+    });
+  });
+
+  it("from a student notifies everyone else who has joined", async () => {
+    await replyOnLesson(base.instructor.id);
+    await replyOnLesson(adminId);
+    gateway.sent.length = 0;
+
+    await replyOnLesson(base.user.id, "That didn't work.");
+
+    expect(notified()).toEqual(ids(base.instructor.id, adminId));
+  });
+
+  it("notifies nobody when it is edited", async () => {
+    await replyOnLesson(base.instructor.id);
+    const [{ id }] = await replies();
+    gateway.sent.length = 0;
+
+    expect(
+      await submit(base.instructor.id, {
+        intent: "edit-comment",
+        commentId: String(id),
+        body: "Try that instead.",
+      })
+    ).toEqual({ ok: true });
+    await sendAgainLater();
+
     expect(gateway.sent).toEqual([]);
   });
 });

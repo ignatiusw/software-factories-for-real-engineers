@@ -1,18 +1,21 @@
 import {
   and,
   eq,
+  exists,
   isNotNull,
   isNull,
   lt,
   lte,
   ne,
   notInArray,
+  or,
   type SQL,
 } from "drizzle-orm";
 import { db } from "~/db";
 import {
   comments,
   courses,
+  enrollments,
   lessons,
   modules,
   NotificationType,
@@ -266,6 +269,55 @@ export function saveQuestionNotification(questionId: number) {
     { type: NotificationType.NewQuestion, data },
     { commentId: questionId }
   );
+}
+
+/**
+ * Tells everyone else in the Thread about a new Reply: whoever has a comment
+ * there that isn't deleted, and can still open the course.
+ */
+export function saveReplyNotifications(replyId: number) {
+  const { authorId, instructorId, data } = findCommentForNotification(replyId);
+
+  // Country-based pricing can also block someone, but that depends on where
+  // they are when they visit, so it can't be checked here.
+  const enrollment = db
+    .select({ id: enrollments.id })
+    .from(enrollments)
+    .where(
+      and(
+        eq(enrollments.userId, users.id),
+        eq(enrollments.courseId, data.courseId)
+      )
+    );
+
+  const recipients = db
+    .selectDistinct({ id: users.id })
+    .from(comments)
+    .innerJoin(users, eq(comments.userId, users.id))
+    .where(
+      and(
+        or(
+          eq(comments.id, data.threadId),
+          eq(comments.parentId, data.threadId)
+        ),
+        isNull(comments.deletedAt),
+        ne(users.id, authorId),
+        or(
+          eq(users.id, instructorId),
+          eq(users.role, UserRole.Admin),
+          exists(enrollment)
+        )
+      )
+    )
+    .all();
+
+  for (const recipient of recipients) {
+    saveNotification(
+      recipient.id,
+      { type: NotificationType.NewReply, data },
+      { commentId: replyId }
+    );
+  }
 }
 
 // ─── Sending ───

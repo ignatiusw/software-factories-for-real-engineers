@@ -44,6 +44,7 @@ export enum NotificationType {
   RefundReceipt = "refund_receipt",
   SeatClaimed = "seat_claimed",
   NewQuestion = "new_question",
+  NewReply = "new_reply",
 }
 
 export enum TeamMemberRole {
