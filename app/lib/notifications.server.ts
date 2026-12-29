@@ -1,4 +1,13 @@
-import { and, eq, isNotNull, isNull, lt, lte, type SQL } from "drizzle-orm";
+import {
+  and,
+  eq,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  notInArray,
+  type SQL,
+} from "drizzle-orm";
 import { db } from "~/db";
 import {
   courses,
@@ -112,7 +121,9 @@ const keysBeingSent = (globalThis.notificationKeysBeingSent ??= new Set());
 
 /**
  * Sends every notification that is due. A row is deleted once it is accepted.
- * One that isn't is logged and tried again later, for up to 24 hours.
+ * One that isn't is logged and tried again later, for up to 24 hours. One that
+ * is already older than that when first tried, because the server was down, gets
+ * that one try.
  */
 export async function sendDueNotifications() {
   const now = new Date();
@@ -121,6 +132,9 @@ export async function sendDueNotifications() {
 
   // Together, so that one slow send doesn't hold up the others.
   await Promise.all(claimDueNotifications(now).map(sendNotification));
+
+  // Again, for any whose last try just failed.
+  giveUpOnOldNotifications(new Date());
 }
 
 function timeBefore(now: Date, ms: number) {
@@ -134,6 +148,9 @@ function giveUpOnOldNotifications(now: Date) {
     .where(
       and(
         isNull(pendingNotifications.failedAt),
+        isNotNull(pendingNotifications.lastTriedAt),
+        // One still being sent may yet be accepted.
+        notInArray(pendingNotifications.idempotencyKey, [...keysBeingSent]),
         lte(pendingNotifications.createdAt, timeBefore(now, GIVE_UP_AFTER_MS))
       )
     )
