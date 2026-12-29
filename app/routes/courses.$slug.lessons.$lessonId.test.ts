@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import * as schema from "~/db/schema";
-import { setCurrentUserId } from "~/lib/session";
+import { requestAs } from "~/test/requests";
 import { createTestDb, seedBaseData } from "~/test/setup";
 
 let testDb: ReturnType<typeof createTestDb>;
@@ -107,26 +107,14 @@ async function routeArgs(
   userId: number | null,
   init: { country?: string; form?: Record<string, string>; search?: string } = {}
 ) {
-  const url = `http://localhost/courses/test-course/lessons/${lesson.id}${init.search ?? ""}`;
-  const headers = new Headers();
-  if (userId !== null) {
-    const setCookie = await setCurrentUserId(new Request(url), userId);
-    headers.set("Cookie", setCookie.split(";")[0]);
-  }
-  if (init.country) headers.set("CF-IPCountry", init.country);
-  const request = new Request(url, {
-    headers,
-    ...(init.form && {
-      method: "POST",
-      body: new URLSearchParams(init.form),
-    }),
-  });
+  const path = `/courses/test-course/lessons/${lesson.id}${init.search ?? ""}`;
   return {
-    request,
-    url: new URL(url),
+    ...(await requestAs(userId, path, {
+      form: init.form,
+      headers: init.country ? { "CF-IPCountry": init.country } : {},
+    })),
     params: { slug: "test-course", lessonId: String(lesson.id) },
     pattern: "/courses/:slug/lessons/:lessonId" as const,
-    context: {} as never,
   };
 }
 

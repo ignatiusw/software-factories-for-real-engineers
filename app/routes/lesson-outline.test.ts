@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "~/db/schema";
-import { setCurrentUserId } from "~/lib/session";
+import { requestAs } from "~/test/requests";
 import { createTestDb, seedBaseData } from "~/test/setup";
 
 let testDb: ReturnType<typeof createTestDb>;
@@ -18,20 +18,6 @@ import { loader as welcomeLoader } from "./courses.$slug.welcome";
 
 let base: ReturnType<typeof seedBaseData>;
 let moduleId: number;
-
-async function requestAs(userId: number | null, path: string) {
-  const url = `http://localhost${path}`;
-  const headers = new Headers();
-  if (userId !== null) {
-    const setCookie = await setCurrentUserId(new Request(url), userId);
-    headers.set("Cookie", setCookie.split(";")[0]);
-  }
-  return {
-    request: new Request(url, { headers }),
-    url: new URL(url),
-    context: {} as never,
-  };
-}
 
 function expectOutlineOnly(page: unknown) {
   const sent = JSON.stringify(page);
