@@ -1,4 +1,5 @@
 import Knock, { NotFoundError, signUserToken } from "@knocklabs/node";
+import { z } from "zod";
 import { NotificationType } from "~/db/schema";
 import {
   OPTIONAL_EMAIL_TYPES,
@@ -6,23 +7,20 @@ import {
   type OptionalEmailType,
 } from "~/lib/email-choices";
 import { readKnockPrefix } from "~/lib/knock-prefix.server";
-import {
-  OPTIONAL_EMAIL_WORKFLOWS,
-  toKnockMessage,
-  toLogText,
-} from "~/lib/knock-workflows.server";
+import { WORKFLOWS, type WorkflowKey } from "~/lib/knock-workflow-keys";
+import { toKnockMessage, toLogText } from "~/lib/knock-workflows.server";
 import type { NotificationEvent } from "~/lib/notification-events";
 import {
   readNotificationSettings,
   type NotificationSettings,
 } from "~/lib/notification-settings.server";
+import { TIME_LIMIT_MS, withTimeLimit } from "~/lib/time-limit";
 import { createTurnOffLinks } from "~/lib/turn-off-links.server";
 
 // ─── Knock gateway ───
 // The only server code that talks to Knock. Tests swap `knockGateway` for the
 // stand-in in ~/test/knock-gateway.
 
-const TIMEOUT_MS = 10_000;
 const FEED_TOKEN_SECONDS = 60 * 60;
 
 /** Knock doesn't say how many rows one call may change. This many is safe. */
@@ -49,8 +47,7 @@ export type FeedAccess = {
 
 /** Which bell rows to find: those whose event data has this ID. */
 export type RowSearch = {
-  /** The name of its folder in knock/workflows. */
-  workflow: string;
+  workflow: WorkflowKey;
   /** What the workflow's data calls the ID, like "refund_request_id". */
   idName: string;
   /** Cadence's own ID, without the prefix. */
@@ -59,19 +56,39 @@ export type RowSearch = {
 
 /** Which waiting emails to cancel. */
 export type EmailCancellation = {
-  /** The name of its folder in knock/workflows. */
-  workflow: string;
+  workflow: WorkflowKey;
   /** Cadence's own ID that its cancellation key is made from. */
   id: number;
 };
 
+/**
+ * One finished request to Knock. Knock refuses a retry that differs from the
+ * first try, so it is saved as it is. Never log it: its links let whoever reads
+ * them turn off the recipient's emails.
+ */
+const payloadSchema = z.object({
+  // Any name, so that one saved before a workflow was renamed still parses.
+  workflow: z.string(),
+  body: z.object({
+    recipients: z.array(z.object({ id: z.string(), email: z.string() })),
+    data: z.record(z.unknown()),
+    cancellation_key: z.string().optional(),
+  }),
+});
+
 export interface KnockGateway {
   /**
+   * What `send` would send Knock now, as JSON to save before the first try. Null
+   * when there are no Knock keys.
+   */
+  prepare(notification: OutgoingNotification): unknown;
+  /**
+   * Sends what `prepare` gave, or prepares it now if there is nothing.
    * Resolves once the notification is accepted, and rejects if it isn't. Must
    * do one or the other in reasonable time: until it does, the notification
    * isn't tried again.
    */
-  send(notification: OutgoingNotification): Promise<void>;
+  send(notification: OutgoingNotification, payload?: unknown): Promise<void>;
   /**
    * Null when there are no Knock keys. Signs the token here, without calling
    * Knock, so only ask for the person who is signed in.
@@ -106,10 +123,9 @@ export interface KnockGateway {
 
 /** Turns what is saved for each workflow into choices. Not saved means on. */
 function toEmailChoices(
-  isOn: (workflow: string) => boolean | undefined
+  isOn: (workflow: WorkflowKey) => boolean | undefined
 ): EmailChoices {
-  const choice = (type: OptionalEmailType) =>
-    isOn(OPTIONAL_EMAIL_WORKFLOWS[type]) ?? true;
+  const choice = (type: OptionalEmailType) => isOn(WORKFLOWS[type]) ?? true;
   return {
     [NotificationType.NewReply]: choice(NotificationType.NewReply),
     [NotificationType.NewQuestion]: choice(NotificationType.NewQuestion),
@@ -121,6 +137,9 @@ const noKeysLinks = createTurnOffLinks(null);
 
 /** Used when there are no Knock keys. Logging a notification accepts it. */
 const logGateway: KnockGateway = {
+  prepare() {
+    return null;
+  },
   async send(notification) {
     const { type, recipient } = notification;
     const optionalType = OPTIONAL_EMAIL_TYPES.find((one) => one === type);
@@ -151,22 +170,6 @@ const logGateway: KnockGateway = {
   async cancelEmails() {},
 };
 
-/**
- * Runs one call to Knock with a limit on the whole of it. The SDK's own timeout
- * stops counting when the answer starts to arrive, so it can still hang.
- */
-async function withTimeLimit<Result>(
-  call: (signal: AbortSignal) => Promise<Result>
-) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-  try {
-    return await call(controller.signal);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 /** Splits rows into as many as one call may change. */
 function splitForCalls(rowIds: string[]) {
   const groups: string[][] = [];
@@ -178,10 +181,12 @@ function splitForCalls(rowIds: string[]) {
 
 function createRealGateway(settings: NotificationSettings): KnockGateway {
   const turnOffLinks = createTurnOffLinks(settings);
+  /** Adds this database's prefix. Every ID sent to Knock needs it. */
+  const idFor = (id: number) => `${readKnockPrefix(settings)}${id}`;
   const urlFor = (path: string) => new URL(path, settings.appUrl).href;
   const knock = new Knock({
     apiKey: settings.knock.secretKey,
-    timeout: TIMEOUT_MS,
+    timeout: TIME_LIMIT_MS,
     // We save each notification and retry it ourselves.
     maxRetries: 0,
   });
@@ -204,41 +209,55 @@ function createRealGateway(settings: NotificationSettings): KnockGateway {
     if (skipped) throw new Error(`Knock skipped ${change} for rows ${skipped}`);
   }
 
-  return {
-    async send({ idempotencyKey, recipient, ...event }) {
-      const prefix = readKnockPrefix(settings);
-      const idFor = (id: number) => `${prefix}${id}`;
-      const { workflow, data, cancellationKey } = toKnockMessage(event, {
-        idFor,
-        urlFor,
-        turnOffUrlFor: (type) =>
-          urlFor(turnOffLinks.pathFor(recipient.id, type)),
-      });
-
-      await withTimeLimit((signal) =>
-        knock.workflows.trigger(
-          workflow,
+  function prepare({
+    recipient,
+    ...event
+  }: OutgoingNotification): z.infer<typeof payloadSchema> {
+    const { workflow, data, cancellationKey } = toKnockMessage(event, {
+      idFor,
+      urlFor,
+      turnOffUrlFor: (type) => urlFor(turnOffLinks.pathFor(recipient.id, type)),
+    });
+    return {
+      workflow,
+      body: {
+        recipients: [
           {
-            recipients: [
-              {
-                id: idFor(recipient.id),
-                email: settings.sendAllEmailTo ?? recipient.email,
-              },
-            ],
-            data: {
-              ...data,
-              from_address: settings.fromAddress,
-              reply_to_address: settings.replyToAddress,
-            },
-            cancellation_key: cancellationKey,
+            id: idFor(recipient.id),
+            email: settings.sendAllEmailTo ?? recipient.email,
           },
-          { idempotencyKey, signal }
-        )
+        ],
+        data: {
+          ...data,
+          from_address: settings.fromAddress,
+          reply_to_address: settings.replyToAddress,
+        },
+        cancellation_key: cancellationKey,
+      },
+    };
+  }
+
+  return {
+    prepare,
+
+    async send(notification, payload) {
+      // Stops a database copied from elsewhere from sending what it had saved.
+      readKnockPrefix(settings);
+      // A new one is parsed too, so that the first try and a retry are the same
+      // down to the order of their fields.
+      const { workflow, body } = payloadSchema.parse(
+        payload ?? prepare(notification)
+      );
+      await withTimeLimit((signal) =>
+        knock.workflows.trigger(workflow, body, {
+          idempotencyKey: notification.idempotencyKey,
+          signal,
+        })
       );
     },
 
     async getFeedAccess(userId) {
-      const knockUserId = `${readKnockPrefix(settings)}${userId}`;
+      const knockUserId = idFor(userId);
       return {
         knockUserId,
         token: await signUserToken(knockUserId, {
@@ -251,14 +270,12 @@ function createRealGateway(settings: NotificationSettings): KnockGateway {
     },
 
     async findRows({ workflow, idName, id }) {
-      const prefix = readKnockPrefix(settings);
-
       return withTimeLimit(async (signal) => {
         const rowIds: string[] = [];
         // Gets each further page as it is needed.
         const rows = knock.messages.list(
           {
-            trigger_data: JSON.stringify({ [idName]: `${prefix}${id}` }),
+            trigger_data: JSON.stringify({ [idName]: idFor(id) }),
             source: workflow,
             channel_id: settings.knock.feedChannelId,
           },
@@ -277,7 +294,7 @@ function createRealGateway(settings: NotificationSettings): KnockGateway {
     },
 
     async getEmailChoices(userId) {
-      const knockUserId = `${readKnockPrefix(settings)}${userId}`;
+      const knockUserId = idFor(userId);
       try {
         const { workflows } = await withTimeLimit((signal) =>
           knock.users.getPreferences(
@@ -303,7 +320,7 @@ function createRealGateway(settings: NotificationSettings): KnockGateway {
     },
 
     async setEmailChoice(userId, type, on) {
-      const knockUserId = `${readKnockPrefix(settings)}${userId}`;
+      const knockUserId = idFor(userId);
 
       await withTimeLimit(async (signal) => {
         const save = () =>
@@ -315,7 +332,7 @@ function createRealGateway(settings: NotificationSettings): KnockGateway {
               __persistence_strategy__: "merge",
               workflows: {
                 // Only the email, so that the bell still gets a row.
-                [OPTIONAL_EMAIL_WORKFLOWS[type]]: {
+                [WORKFLOWS[type]]: {
                   channel_types: { email: on },
                 },
               },
@@ -338,11 +355,10 @@ function createRealGateway(settings: NotificationSettings): KnockGateway {
     },
 
     async cancelEmails({ workflow, id }) {
-      const cancellationKey = `${readKnockPrefix(settings)}${id}`;
       await withTimeLimit((signal) =>
         knock.workflows.cancel(
           workflow,
-          { cancellation_key: cancellationKey },
+          { cancellation_key: idFor(id) },
           { signal }
         )
       );

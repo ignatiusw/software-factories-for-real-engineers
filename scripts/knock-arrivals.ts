@@ -4,7 +4,7 @@ import { NotificationType, RefundStatus } from "~/db/schema";
 import { commentPath } from "~/lib/comment-link";
 import { createKnockGateway } from "~/lib/knock-gateway.server";
 import { readKnockPrefix } from "~/lib/knock-prefix.server";
-import { toKnockMessage } from "~/lib/knock-workflows.server";
+import { WORKFLOWS, type WorkflowKey } from "~/lib/knock-workflow-keys";
 import type { NotificationEvent } from "~/lib/notification-events";
 import { readNotificationSettings } from "~/lib/notification-settings.server";
 
@@ -22,7 +22,7 @@ const CALL_LIMIT_MS = 10_000;
 type Place = "bell row" | "email";
 
 type Check = {
-  workflow: string;
+  workflow: WorkflowKey;
   event: NotificationEvent;
   expected: Place[];
   /** Why Knock didn't accept it. Null if it did. */
@@ -187,11 +187,7 @@ export async function checkArrivals(
 
   const checks = Object.values(makeSamples(madeUpId)).map(
     ({ event, expected }): Check => ({
-      workflow: toKnockMessage(event, {
-        idFor: String,
-        urlFor: String,
-        turnOffUrlFor: String,
-      }).workflow,
+      workflow: WORKFLOWS[event.type],
       event,
       expected,
       sendError: null,

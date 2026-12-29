@@ -24,7 +24,7 @@ import {
   LessonProgressStatus,
   RefundStatus,
 } from "~/db/schema";
-import { saveRefundDecisionNotification } from "~/lib/notifications.server";
+import { saveRefundDecisionNotification } from "~/lib/save-notifications.server";
 import { formatPrice } from "~/lib/utils";
 
 // ─── Refunds ───

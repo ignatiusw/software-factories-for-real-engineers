@@ -20,7 +20,7 @@ vi.mock("~/lib/knock-gateway.server", () => ({
   },
 }));
 
-import { sendDueNotifications } from "~/lib/notifications.server";
+import { sendDueNotifications } from "~/lib/send-notifications.server";
 import { action, loader } from "./courses.$slug.lessons.$lessonId";
 import { action as questionsAction } from "./instructor.questions";
 

@@ -6,13 +6,14 @@ import type {
   OutgoingNotification,
   RowSearch,
 } from "~/lib/knock-gateway.server";
+import type { WorkflowKey } from "~/lib/knock-workflow-keys";
 import { toKnockMessage } from "~/lib/knock-workflows.server";
 
 /** Someone's row in the bell, and the email that goes with it. */
 type Row = {
   id: string;
   recipientId: number;
-  workflow: string;
+  workflow: WorkflowKey;
   data: Record<string, unknown>;
   seen: boolean;
   read: boolean;
@@ -48,6 +49,8 @@ export function createTestKnockGateway() {
     /** Every send tried, whether or not it was accepted. */
     sent,
     behavior: "accept" as "accept" | "fail" | "hang",
+    /** Tests of what is sent to Knock use the real gateway. */
+    prepare: (): unknown => null,
     async send(notification: OutgoingNotification) {
       sent.push(notification);
       if (gateway.behavior === "fail") throw new Error("Knock is down");

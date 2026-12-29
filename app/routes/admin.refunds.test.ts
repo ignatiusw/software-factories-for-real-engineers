@@ -23,10 +23,8 @@ vi.mock("~/lib/knock-gateway.server", () => ({
   },
 }));
 
-import {
-  saveRefundRequestNotifications,
-  sendDueNotifications,
-} from "~/lib/notifications.server";
+import { saveRefundRequestNotifications } from "~/lib/save-notifications.server";
+import { sendDueNotifications } from "~/lib/send-notifications.server";
 import { refundRequestPath } from "~/lib/refund-links";
 import { getRefundTerms } from "~/lib/refunds.server";
 import type { Route } from "./+types/admin.refunds";

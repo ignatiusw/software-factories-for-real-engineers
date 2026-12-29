@@ -1,0 +1,1 @@
+ALTER TABLE `pending_notifications` ADD `payload` text;

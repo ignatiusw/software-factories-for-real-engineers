@@ -1,23 +1,18 @@
 import { NotificationType, RefundStatus } from "~/db/schema";
-import { oneLine, toSafeHtml } from "~/lib/knock-text";
+import { toSafeHtml } from "~/lib/knock-text";
+import { WORKFLOWS } from "~/lib/knock-workflow-keys";
+import { refundData } from "~/lib/knock-workflows/refund-data.server";
 import type { KnockContext, KnockMessage } from "~/lib/knock-workflows.server";
 import type { NotificationEventData } from "~/lib/notification-events";
 
 export function refundDecisionMessage(
   data: NotificationEventData<NotificationType.RefundDecision>,
-  { idFor, urlFor }: KnockContext
+  context: KnockContext
 ): KnockMessage {
-  const studentName = oneLine(data.studentName);
-  const courseTitle = oneLine(data.courseTitle);
-
   return {
-    workflow: "refund-decision",
+    workflow: WORKFLOWS[NotificationType.RefundDecision],
     data: {
-      refund_request_id: idFor(data.refundRequestId),
-      student_name: studentName,
-      student_name_html: toSafeHtml(studentName),
-      course_title: courseTitle,
-      course_title_html: toSafeHtml(courseTitle),
+      ...refundData(data, context),
       decision: data.decision,
       ...(data.amountRefunded && { amount_refunded: data.amountRefunded }),
       ...(data.declineReason && {
@@ -25,7 +20,6 @@ export function refundDecisionMessage(
         decline_reason_html: toSafeHtml(data.declineReason),
       }),
       access_note: data.accessNote,
-      settings_url: urlFor("/settings"),
     },
   };
 }

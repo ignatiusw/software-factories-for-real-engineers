@@ -42,6 +42,14 @@ const settingsSchema = z.object({
   EMAIL_TEST_ADDRESS: email(z.string()).optional(),
 });
 
+/** Emails with real people's links in them must not lead to http://. */
+const productionSchema = settingsSchema.extend({
+  APP_URL: settingsSchema.shape.APP_URL.regex(
+    /^https:/,
+    "must start with https:// in production"
+  ),
+});
+
 export type NotificationSettings = {
   isProduction: boolean;
   knock: {
@@ -78,7 +86,9 @@ export function readNotificationSettings(
 
   if (!isProduction && !KNOCK_KEYS.some((name) => filledIn[name])) return null;
 
-  const parsed = settingsSchema.safeParse(filledIn);
+  const parsed = (isProduction ? productionSchema : settingsSchema).safeParse(
+    filledIn
+  );
   if (!parsed.success) {
     throw new Error(
       [

@@ -394,8 +394,7 @@ export const pendingNotifications = sqliteTable(
     recipientId: integer("recipient_id")
       .notNull()
       .references(() => users.id),
-    // As it was when the event happened. Knock refuses a retry that differs
-    // from the first try, so a later change of address can't be picked up.
+    // As it was when the event happened, like the wording below.
     recipientEmail: text("recipient_email").notNull(),
     // What the wording needs, as it was when the event happened. The shape
     // depends on the type: see notificationEventSchema.
@@ -405,6 +404,11 @@ export const pendingNotifications = sqliteTable(
       .notNull()
       .unique()
       .$defaultFn(() => crypto.randomUUID()),
+    // The finished request to Knock, saved before the first try and sent again on
+    // every retry, because Knock refuses one that differs. Null until then, and
+    // without Knock keys. Never log it: its links let whoever reads them turn
+    // off the recipient's emails.
+    payload: text("payload", { mode: "json" }),
     // What the notification is about. At most one of these is set.
     commentId: integer("comment_id").references(() => comments.id),
     refundId: integer("refund_id").references(() => refunds.id),

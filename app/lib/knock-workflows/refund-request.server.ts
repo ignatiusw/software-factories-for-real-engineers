@@ -1,28 +1,21 @@
 import { NotificationType } from "~/db/schema";
-import { oneLine, toSafeHtml } from "~/lib/knock-text";
+import { WORKFLOWS } from "~/lib/knock-workflow-keys";
+import { refundData } from "~/lib/knock-workflows/refund-data.server";
 import type { KnockContext, KnockMessage } from "~/lib/knock-workflows.server";
 import type { NotificationEventData } from "~/lib/notification-events";
 import { refundRequestPath } from "~/lib/refund-links";
 
 export function refundRequestMessage(
   data: NotificationEventData<NotificationType.RefundRequest>,
-  { idFor, urlFor, turnOffUrlFor }: KnockContext
+  context: KnockContext
 ): KnockMessage {
-  const studentName = oneLine(data.studentName);
-  const courseTitle = oneLine(data.courseTitle);
-
   return {
-    workflow: "refund-request",
+    workflow: WORKFLOWS[NotificationType.RefundRequest],
     data: {
-      refund_request_id: idFor(data.refundRequestId),
-      student_name: studentName,
-      student_name_html: toSafeHtml(studentName),
-      course_title: courseTitle,
-      course_title_html: toSafeHtml(courseTitle),
+      ...refundData(data, context),
       max_refund: data.maxRefund,
-      request_url: urlFor(refundRequestPath(data.refundRequestId)),
-      settings_url: urlFor("/settings"),
-      turn_off_url: turnOffUrlFor(NotificationType.RefundRequest),
+      request_url: context.urlFor(refundRequestPath(data.refundRequestId)),
+      turn_off_url: context.turnOffUrlFor(NotificationType.RefundRequest),
     },
   };
 }

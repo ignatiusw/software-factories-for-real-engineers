@@ -66,7 +66,7 @@ export function EmailChoicesCard({
 }
 
 function EmailChoiceSwitch({ type, on: initiallyOn }: EmailChoice) {
-  const fetcher = useFetcher<{ success?: true }>();
+  const fetcher = useFetcher<{ success?: boolean }>();
   const [on, setOn] = useState(initiallyOn);
   const { label, description } = WORDING[type];
   const isSaving = fetcher.state !== "idle";

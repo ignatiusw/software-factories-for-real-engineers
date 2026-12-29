@@ -4,8 +4,8 @@ import { comments, courses, lessons, modules } from "~/db/schema";
 import {
   saveQuestionNotification,
   saveReplyNotifications,
-  sendDueNotificationsInBackground,
-} from "~/lib/notifications.server";
+} from "~/lib/save-notifications.server";
+import { sendDueNotificationsInBackground } from "~/lib/send-notifications.server";
 import { MIN_COMMENT_LENGTH, MAX_COMMENT_LENGTH } from "~/lib/comments";
 
 // ─── Comments ───

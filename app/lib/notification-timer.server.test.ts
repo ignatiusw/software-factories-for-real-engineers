@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const sendDue = vi.fn();
 
-vi.mock("~/lib/notifications.server", () => ({
+vi.mock("~/lib/send-notifications.server", () => ({
   sendDueNotificationsInBackground: sendDue,
 }));
 

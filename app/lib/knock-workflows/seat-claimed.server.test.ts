@@ -57,6 +57,15 @@ it.each([2, 12])(
   }
 );
 
+it("shows a long name in full", async () => {
+  // Escaped, so what Knock would cut from `data` is longer than what was typed.
+  const name = "&".repeat(100);
+
+  expect((await renderRow([name])).text).toBe(
+    `<p><strong>${"&#38;".repeat(100)}</strong> claimed a Seat in <strong>Q&#38;A in Node.js</strong></p>`
+  );
+});
+
 it("waits a fixed time from the first claim, then adds one bell row and no email", async () => {
   const { workflow, data } = await sendToKnock(claimBy("Maya"));
   const { steps } = readWorkflow(workflow);

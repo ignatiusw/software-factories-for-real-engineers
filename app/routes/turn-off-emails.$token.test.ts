@@ -1,13 +1,3 @@
-import { createElement } from "react";
-import { renderToString } from "react-dom/server";
-import {
-  createRequestHandler,
-  Outlet,
-  ServerRouter,
-  UNSAFE_withComponentProps as withComponentProps,
-  UNSAFE_withErrorBoundaryProps as withErrorBoundaryProps,
-  type ServerBuild,
-} from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import * as schema from "~/db/schema";
@@ -15,6 +5,7 @@ import { NotificationType } from "~/db/schema";
 import type { OptionalEmailType } from "~/lib/email-choices";
 import { createTestKnockGateway } from "~/test/knock-gateway";
 import { requestAs } from "~/test/requests";
+import { createRouteServer } from "~/test/route-server";
 import { createTestDb, seedBaseData } from "~/test/setup";
 
 let testDb: ReturnType<typeof createTestDb>;
@@ -43,71 +34,10 @@ const ALL_ON = { [NewReply]: true, [NewQuestion]: true, [RefundRequest]: true };
 const BROKEN =
   "This link doesn't work. You can change your emails in Settings.";
 
-const ROUTES = [
-  { id: "root", path: "", module: { default: () => createElement(Outlet) } },
-  {
-    id: "link",
-    parentId: "root",
-    path: "turn-off-emails/:token",
-    module: linkRoute,
-  },
-  {
-    id: "page",
-    parentId: "root",
-    path: "turn-off-emails/:token/confirm",
-    // As React Router's Vite plugin does when it builds a page. Its types don't
-    // know which params this route has.
-    module: {
-      ...pageRoute,
-      default: withComponentProps(pageRoute.default as never),
-      ErrorBoundary: withErrorBoundaryProps(pageRoute.ErrorBoundary as never),
-    },
-  },
-];
-
-// React Router's own server, with only these routes. It decides which requests
-// from other websites to refuse, and that depends on what a route exports.
-const handle = createRequestHandler(
-  {
-    ssr: true,
-    isSpaMode: false,
-    basename: "/",
-    publicPath: "/",
-    assetsBuildDirectory: "",
-    future: {},
-    prerender: [],
-    routeDiscovery: { mode: "initial" },
-    routes: Object.fromEntries(ROUTES.map((route) => [route.id, route])),
-    assets: {
-      version: "test",
-      url: "",
-      entry: { module: "", imports: [] },
-      routes: Object.fromEntries(
-        ROUTES.map(({ id, parentId, path }) => [
-          id,
-          { id, parentId, path, module: "", hasLoader: id !== "root" },
-        ])
-      ),
-    },
-    entry: {
-      module: {
-        default: (
-          request: Request,
-          status: number,
-          headers: Headers,
-          context: Parameters<typeof ServerRouter>[0]["context"]
-        ) =>
-          new Response(
-            renderToString(
-              createElement(ServerRouter, { context, url: request.url })
-            ),
-            { status, headers }
-          ),
-      },
-    },
-  } as unknown as ServerBuild,
-  "test"
-);
+const handle = createRouteServer([
+  { id: "link", path: "turn-off-emails/:token", module: linkRoute },
+  { id: "page", path: "turn-off-emails/:token/confirm", module: pageRoute },
+]);
 
 let personId: number;
 let otherId: number;
