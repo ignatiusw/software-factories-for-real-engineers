@@ -25,6 +25,7 @@ import {
   quizAnswers,
   users,
   videoWatchEvents,
+  CourseStatus,
   LessonProgressStatus,
   UserRole,
 } from "~/db/schema";
@@ -41,6 +42,7 @@ import {
   Clock,
   Github,
   HelpCircle,
+  Lock,
   MapPin,
   PlayCircle,
   ShieldAlert,
@@ -723,14 +725,22 @@ export async function loader({ params, request }: Route.LoaderArgs) {
 
   const access = await getAccess(request, course.id);
   const currentUserId = access.userId;
-  const enrolled = access.enrolled;
+  // PPP Access Guard — resolved by getAccess, which treats a blocked user as
+  // having no access to the course's content at all.
+  const {
+    enrolled,
+    pppBlocked,
+    pppBlockedCountry,
+    pppPurchaseCountry,
+    canViewContent,
+  } = access;
   let lessonStatus: string | null = null;
   let lastWatchPosition = 0;
   let watchProgress = 0;
   let lessonProgressMap: Record<number, string> = {};
 
   if (currentUserId) {
-    if (enrolled) {
+    if (enrolled && canViewContent) {
       // Mark lesson as in-progress when viewed
       markLessonInProgress(currentUserId, lessonId);
       const progress = getLessonProgress(currentUserId, lessonId);
@@ -760,11 +770,6 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     }
   }
 
-  // PPP Access Guard — resolved by getAccess, which treats a blocked user as
-  // having no access to the course's content at all.
-  const { pppBlocked, pppBlockedCountry, pppPurchaseCountry, canViewContent } =
-    access;
-
   // Comments are confidential to the course: only people who can read the
   // lesson can read the discussion on it.
   const instructor = getUserById(course.instructorId);
@@ -773,9 +778,10 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     : [];
 
   // Render lesson content from Markdown to HTML server-side
-  const contentHtml = lesson.content
-    ? await renderMarkdown(lesson.content)
-    : null;
+  const contentHtml =
+    canViewContent && lesson.content
+      ? await renderMarkdown(lesson.content)
+      : null;
 
   // Build prev/next navigation
   const allLessons = flattenCourseLessons(courseWithDetails);
@@ -785,7 +791,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     currentIndex < allLessons.length - 1 ? allLessons[currentIndex + 1] : null;
 
   // Check for quiz attached to this lesson
-  const quizRecord = getQuizByLessonId(lessonId);
+  const quizRecord = canViewContent ? getQuizByLessonId(lessonId) : undefined;
   let quiz: {
     id: number;
     title: string;
@@ -834,6 +840,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
       id: courseWithDetails.id,
       title: courseWithDetails.title,
       slug: courseWithDetails.slug,
+      isPublished: courseWithDetails.status === CourseStatus.Published,
     },
     curriculum: courseWithDetails.modules.map((m) => ({
       id: m.id,
@@ -847,7 +854,15 @@ export async function loader({ params, request }: Route.LoaderArgs) {
       id: mod.id,
       title: mod.title,
     },
-    lesson,
+    // Picked field by field: whatever is returned here reaches the browser, even
+    // when the page doesn't show it.
+    lesson: {
+      id: lesson.id,
+      title: lesson.title,
+      durationMinutes: lesson.durationMinutes,
+      videoUrl: canViewContent ? lesson.videoUrl : null,
+      githubRepoUrl: canViewContent ? lesson.githubRepoUrl : null,
+    },
     contentHtml,
     lessonStatus,
     enrolled,
@@ -882,18 +897,21 @@ export async function action({ params, request }: Route.ActionArgs) {
     throw data("You must be logged in", { status: 401 });
   }
 
+  // Loader guards don't protect actions, so check access again here. The lesson
+  // must be this course's, or access to one course would open another.
+  const access = await requireContentAccess(request, course.id);
+  if (getCourseForLesson(lessonId)?.courseId !== course.id) {
+    throw data("Lesson not found in this course", { status: 404 });
+  }
+
   const formData = await request.formData();
   const intent = formData.get("intent");
 
-  // Comment intents re-check access here rather than relying on the loader —
-  // loader guards don't protect actions.
   if (
     intent === "create-comment" ||
     intent === "edit-comment" ||
     intent === "delete-comment"
   ) {
-    const access = await requireContentAccess(request, course.id);
-
     try {
       if (intent === "create-comment") {
         const parsed = parseFormData(formData, createCommentSchema);
@@ -953,6 +971,10 @@ export async function action({ params, request }: Route.ActionArgs) {
     const quizId = Number(formData.get("quizId"));
     if (isNaN(quizId)) {
       throw data("Invalid quiz ID", { status: 400 });
+    }
+    // The result gives away the correct answers, so only score this lesson's.
+    if (getQuizByLessonId(lessonId)?.id !== quizId) {
+      throw data("Quiz not found in this lesson", { status: 404 });
     }
 
     // Collect answers: form fields named "question-{questionId}" with value = optionId
@@ -1175,7 +1197,11 @@ export default function LessonViewer({ loaderData }: Route.ComponentProps) {
             />
           )}
 
-          {!contentHtml && !lesson.videoUrl && (
+          {!canViewContent && (
+            <LessonPaywall course={course} signedIn={!!currentUserId} />
+          )}
+
+          {canViewContent && !contentHtml && !lesson.videoUrl && (
             <Card className="mb-8">
               <CardContent className="py-12 text-center text-muted-foreground">
                 No content has been added to this lesson yet.
@@ -1301,6 +1327,47 @@ export default function LessonViewer({ loaderData }: Route.ComponentProps) {
         </div>
       </div>
     </div>
+  );
+}
+
+function LessonPaywall({
+  course,
+  signedIn,
+}: {
+  course: { title: string; slug: string; isPublished: boolean };
+  signedIn: boolean;
+}) {
+  const purchasePath = `/courses/${course.slug}/purchase`;
+
+  return (
+    <Card className="mb-8">
+      <CardContent className="py-12 text-center">
+        <Lock className="mx-auto mb-4 size-10 text-muted-foreground" />
+        <h2 className="mb-2 text-xl font-semibold">
+          This lesson is part of {course.title}
+        </h2>
+        {course.isPublished ? (
+          <>
+            <p className="mb-6 text-muted-foreground">
+              Buy the course to open this lesson and all the others.
+            </p>
+            <Link
+              to={
+                signedIn
+                  ? purchasePath
+                  : `/signup?redirectTo=${encodeURIComponent(purchasePath)}`
+              }
+            >
+              <Button size="lg">Buy this course</Button>
+            </Link>
+          </>
+        ) : (
+          <p className="text-muted-foreground">
+            This course isn't on sale at the moment.
+          </p>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 
