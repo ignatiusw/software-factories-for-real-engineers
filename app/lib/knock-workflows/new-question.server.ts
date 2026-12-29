@@ -10,7 +10,6 @@ export function newQuestionMessage(
   const message = commentMessage(NotificationType.NewQuestion, data, context);
   return {
     ...message,
-    workflow: "new-question",
     data: {
       ...message.data,
       questions_url: context.urlFor("/instructor/questions"),

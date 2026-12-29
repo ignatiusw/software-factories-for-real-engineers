@@ -26,7 +26,7 @@ import {
   getCommentById,
   getCourseForLesson,
 } from "~/lib/comments.server";
-import { withdrawCommentInBackground } from "~/lib/notifications.server";
+import { withdrawCommentInBackground } from "~/lib/change-notifications.server";
 import { db } from "~/db";
 import {
   categories,

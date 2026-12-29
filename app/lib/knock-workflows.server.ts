@@ -1,5 +1,6 @@
 import { NotificationType } from "~/db/schema";
 import type { OptionalEmailType } from "~/lib/email-choices";
+import type { WorkflowKey } from "~/lib/knock-workflow-keys";
 import {
   newQuestionLog,
   newQuestionMessage,
@@ -44,13 +45,12 @@ export type KnockContext = {
 };
 
 export type KnockMessage = {
-  /** The name of its folder in knock/workflows. */
-  workflow: string;
+  workflow: WorkflowKey;
   /**
    * What the templates use, and all of it can be read in the recipient's
    * browser. Flat, because Knock drops anything nested from a grouped email. It
-   * also cuts text there to 256 characters, but only in `data`, so an email that
-   * can be grouped should read people's text from `activities`.
+   * also cuts text there to 256 characters, but only in `data`, so an email or
+   * bell row that can be grouped should read people's text from `activities`.
    * Text that people type also needs an `_html` copy, made by toSafeHtml, for
    * HTML and bell rows.
    */
@@ -78,16 +78,6 @@ export function toKnockMessage(
       return newReplyMessage(event.data, context);
   }
 }
-
-/**
- * The workflow of each email that people can turn off. Knock keeps their
- * choices by workflow.
- */
-export const OPTIONAL_EMAIL_WORKFLOWS: Record<OptionalEmailType, string> = {
-  [NotificationType.NewReply]: "new-reply",
-  [NotificationType.NewQuestion]: "new-question",
-  [NotificationType.RefundRequest]: "refund-request",
-};
 
 /** What the server log shows instead when there are no Knock keys. */
 export function toLogText(event: NotificationEvent): string {

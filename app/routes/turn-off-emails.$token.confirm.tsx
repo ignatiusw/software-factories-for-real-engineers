@@ -10,7 +10,7 @@ import type { Route } from "./+types/turn-off-emails.$token.confirm";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent } from "~/components/ui/card";
 import { NotificationType } from "~/db/schema";
-import type { OptionalEmailType } from "~/lib/email-choices";
+import { emailOnSchema, type OptionalEmailType } from "~/lib/email-choices";
 import { knockGateway } from "~/lib/knock-gateway.server";
 import { findTurnOffTarget } from "~/lib/turn-off-links.server";
 import { parseFormData } from "~/lib/validation";
@@ -20,8 +20,12 @@ import { parseFormData } from "~/lib/validation";
 // never show who the link is for.
 
 const choiceSchema = z.object({
-  on: z.enum(["true", "false"]).transform((on) => on === "true"),
+  on: emailOnSchema,
 });
+
+/** What a failure to save carries, so that the page can offer to try again. */
+const notSavedSchema = z.object({ on: z.boolean() });
+type NotSaved = z.infer<typeof notSavedSchema>;
 
 const WORDING: Record<OptionalEmailType, { emails: string; news: string }> = {
   [NotificationType.NewReply]: { emails: "reply emails", news: "replies" },
@@ -54,10 +58,9 @@ export async function action({ request, params }: Route.ActionArgs) {
     await knockGateway.setEmailChoice(userId, type, on);
   } catch (error) {
     console.error("[turn-off link] Couldn't save:", error);
-    // Returned, because the page offers to try again.
-    return data({ on, saved: false }, { status: 502 });
+    throw data<NotSaved>({ on }, { status: 502 });
   }
-  return { on, saved: true };
+  return { on };
 }
 
 const capitalize = (text: string) => text[0].toUpperCase() + text.slice(1);
@@ -79,17 +82,7 @@ export default function TurnOffEmails({
     );
   }
 
-  const { on, saved } = actionData;
-  if (!saved) {
-    return (
-      <Page
-        heading={`We couldn't turn these emails ${on ? "back on" : "off"} just now.`}
-      >
-        <ChoiceButton on={on}>Try again</ChoiceButton>
-      </Page>
-    );
-  }
-  return on ? (
+  return actionData.on ? (
     <Page heading={`${capitalize(emails)} are back on.`}>
       <ChoiceButton on={false}>Turn off these emails</ChoiceButton>
     </Page>
@@ -116,9 +109,11 @@ function ChoiceButton({ on, children }: { on: boolean; children: string }) {
 function Page({
   heading,
   details,
+  isFailure = false,
   children,
 }: {
   heading: string;
+  isFailure?: boolean;
   details?: React.ReactNode;
   children?: React.ReactNode;
 }) {
@@ -130,8 +125,13 @@ function Page({
         </Link>
         <Card className="mt-8">
           <CardContent className="space-y-4 p-6">
-            {/* Read out when it changes, after a button is pressed. */}
-            <div aria-live="polite" className="space-y-2">
+            {/* Read out when it changes, after a button is pressed. A failure
+                replaces the whole page, so it has to be an alert. */}
+            <div
+              role={isFailure ? "alert" : undefined}
+              aria-live={isFailure ? undefined : "polite"}
+              className="space-y-2"
+            >
               <h1 className="text-lg font-semibold">{heading}</h1>
               {details && <p className="text-muted-foreground">{details}</p>}
             </div>
@@ -159,6 +159,20 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
         }
       />
     );
+  }
+  if (isRouteErrorResponse(error) && error.status === 502) {
+    const notSaved = notSavedSchema.safeParse(error.data);
+    if (notSaved.success) {
+      const { on } = notSaved.data;
+      return (
+        <Page
+          isFailure
+          heading={`We couldn't turn these emails ${on ? "back on" : "off"} just now.`}
+        >
+          <ChoiceButton on={on}>Try again</ChoiceButton>
+        </Page>
+      );
+    }
   }
   return <Page heading="Something went wrong." details="Try the link again." />;
 }

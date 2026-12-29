@@ -11,10 +11,8 @@ import {
   getRefundBlock,
   getRefundTerms,
 } from "~/lib/refunds.server";
-import {
-  saveRefundRequestNotifications,
-  sendDueNotificationsInBackground,
-} from "~/lib/notifications.server";
+import { saveRefundRequestNotifications } from "~/lib/save-notifications.server";
+import { sendDueNotificationsInBackground } from "~/lib/send-notifications.server";
 
 const refundParamsSchema = z.object({
   slug: z.string().min(1),

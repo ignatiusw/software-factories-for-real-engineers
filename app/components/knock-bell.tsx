@@ -12,6 +12,7 @@ import "@knocklabs/react/dist/index.css";
 import "./knock-bell.css";
 import { useNavigate } from "react-router";
 import { BellButton, COULD_NOT_LOAD } from "~/components/bell-button";
+import { failSlowLoads } from "~/lib/feed-timeout";
 import type { FeedAccess } from "~/lib/knock-gateway.server";
 
 // Only import this file with `import()`. It holds all of Knock's React package,
@@ -60,6 +61,8 @@ function BellAndList() {
   const { feedClient, useFeedStore } = useKnockFeed();
   const failed = useFeedStore((feed) => feed.networkStatus === "error");
   const unseenCount = useFeedStore((feed) => feed.metadata.unseen_count);
+
+  useEffect(() => failSlowLoads(feedClient.store), [feedClient]);
 
   function toggle() {
     // Nothing else tries again after a failure.

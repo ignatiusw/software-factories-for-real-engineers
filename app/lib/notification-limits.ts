@@ -1,4 +1,4 @@
-// Not in notifications.server.ts, because the Refund Requests page says this
+// Not in send-notifications.server.ts, because the Refund Requests page says this
 // number in the browser.
 
 /** How long a Notification may wait before Admins are told it is stuck. */

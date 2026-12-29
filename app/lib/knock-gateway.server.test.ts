@@ -23,6 +23,7 @@ import {
   checkKnockSetup,
   createKnockGateway,
   type OutgoingNotification,
+  type RowSearch,
 } from "./knock-gateway.server";
 
 const KNOCK_KEYS = [
@@ -150,6 +151,23 @@ describe("which settings the app starts with", () => {
   });
 });
 
+describe("the web address in links", () => {
+  const insecure = { APP_URL: "http://cadence.test" };
+
+  it("must start with https:// in production", () => {
+    expect(startupError({ ...production, ...insecure })).toMatch(
+      /APP_URL .*https:\/\//
+    );
+    expect(() => createKnockGateway(production)).not.toThrow();
+  });
+
+  it("can start with http:// elsewhere", () => {
+    expect(() =>
+      createKnockGateway({ ...ALL_SETTINGS, ...insecure })
+    ).not.toThrow();
+  });
+});
+
 describe("keeping local databases apart", () => {
   it("puts the prefix on every ID", async () => {
     seedKnockPrefix(testDb);
@@ -265,7 +283,7 @@ describe("calling Knock", () => {
 });
 
 describe("finding and changing bell rows", () => {
-  const search = {
+  const search: RowSearch = {
     workflow: "refund-request",
     idName: "refund_request_id",
     id: 7,

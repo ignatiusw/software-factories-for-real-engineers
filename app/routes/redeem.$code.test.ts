@@ -21,7 +21,7 @@ vi.mock("~/lib/knock-gateway.server", () => ({
   },
 }));
 
-import { sendDueNotifications } from "~/lib/notifications.server";
+import { sendDueNotifications } from "~/lib/send-notifications.server";
 import { action } from "./redeem.$code";
 
 const CODE = "SEAT-1";

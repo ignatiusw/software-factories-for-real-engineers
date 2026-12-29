@@ -1,28 +1,21 @@
-import type { NotificationType } from "~/db/schema";
-import { oneLine, toSafeHtml } from "~/lib/knock-text";
+import { NotificationType } from "~/db/schema";
+import { WORKFLOWS } from "~/lib/knock-workflow-keys";
+import { refundData } from "~/lib/knock-workflows/refund-data.server";
 import type { KnockContext, KnockMessage } from "~/lib/knock-workflows.server";
 import type { NotificationEventData } from "~/lib/notification-events";
 
 export function refundReceiptMessage(
   data: NotificationEventData<NotificationType.RefundReceipt>,
-  { idFor, urlFor }: KnockContext
+  context: KnockContext
 ): KnockMessage {
-  const studentName = oneLine(data.studentName);
-  const courseTitle = oneLine(data.courseTitle);
-
   return {
-    workflow: "refund-receipt",
+    workflow: WORKFLOWS[NotificationType.RefundReceipt],
     data: {
-      refund_request_id: idFor(data.refundRequestId),
-      student_name: studentName,
-      student_name_html: toSafeHtml(studentName),
-      course_title: courseTitle,
-      course_title_html: toSafeHtml(courseTitle),
+      ...refundData(data, context),
       amount_paid: data.amountPaid,
       // Empty when they don't apply. The templates check for that.
       max_refund_note: data.maxRefundNote ?? "",
       consequence: data.consequence ?? "",
-      settings_url: urlFor("/settings"),
     },
   };
 }

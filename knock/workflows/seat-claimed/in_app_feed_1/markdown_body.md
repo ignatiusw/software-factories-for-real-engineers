@@ -1,1 +1,1 @@
-{% if total_activities > 1 %}**{{ total_activities }} people** claimed Seats in **{{ data.course_title_html }}**{% else %}**{{ data.claimant_name_html }}** claimed a Seat in **{{ data.course_title_html }}**{% endif %}
+{% if total_activities > 1 %}**{{ total_activities }} people** claimed Seats in **{{ activities[0].course_title_html }}**{% else %}**{{ activities[0].claimant_name_html }}** claimed a Seat in **{{ activities[0].course_title_html }}**{% endif %}

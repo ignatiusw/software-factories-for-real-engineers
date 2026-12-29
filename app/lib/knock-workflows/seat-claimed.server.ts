@@ -1,5 +1,6 @@
-import type { NotificationType } from "~/db/schema";
+import { NotificationType } from "~/db/schema";
 import { oneLine, toSafeHtml } from "~/lib/knock-text";
+import { WORKFLOWS } from "~/lib/knock-workflow-keys";
 import type { KnockContext, KnockMessage } from "~/lib/knock-workflows.server";
 import type { NotificationEventData } from "~/lib/notification-events";
 
@@ -8,7 +9,7 @@ export function seatClaimedMessage(
   { idFor, urlFor }: KnockContext
 ): KnockMessage {
   return {
-    workflow: "seat-claimed",
+    workflow: WORKFLOWS[NotificationType.SeatClaimed],
     data: {
       // Claims with the same one share a row.
       team_purchase_id: idFor(data.teamPurchaseId),

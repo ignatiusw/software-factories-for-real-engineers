@@ -1,4 +1,4 @@
-import { sendDueNotificationsInBackground } from "~/lib/notifications.server";
+import { sendDueNotificationsInBackground } from "~/lib/send-notifications.server";
 
 // More often than the shortest wait between tries, so that a retry due every
 // minute isn't missed by a moment and left until the check after.

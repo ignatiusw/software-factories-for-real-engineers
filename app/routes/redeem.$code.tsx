@@ -5,10 +5,8 @@ import { z } from "zod";
 import type { Route } from "./+types/redeem.$code";
 import { getCurrentUserId } from "~/lib/session";
 import { resolveCountry } from "~/lib/country.server";
-import {
-  saveSeatClaimedNotification,
-  sendDueNotificationsInBackground,
-} from "~/lib/notifications.server";
+import { saveSeatClaimedNotification } from "~/lib/save-notifications.server";
+import { sendDueNotificationsInBackground } from "~/lib/send-notifications.server";
 import { parseParams, parseFormData } from "~/lib/validation";
 import { Card, CardContent } from "~/components/ui/card";
 import { Button } from "~/components/ui/button";
