@@ -1,20 +1,23 @@
-// PROTOTYPE: mark one or all Notifications as read (variants A and C).
+// PROTOTYPE: send the current person one sample event, to watch it arrive.
 import { data } from "react-router";
-import { z } from "zod";
 import type { Route } from "./+types/api.prototype-notifications";
 import { getCurrentUserId } from "~/lib/session";
-import { parseFormData } from "~/lib/validation";
-import { markOwnRead } from "~/prototype-notifications/build.server";
-import { markKnockRead } from "~/prototype-notifications/knock-read.server";
+import type { EventData } from "~/prototype-notifications/events";
+import { triggerKnock } from "~/prototype-notifications/knock-send.server";
 
-const schema = z.object({ id: z.string(), variant: z.enum(["A", "C"]) });
+const LESSON = "/courses/introduction-to-typescript/lessons/3";
+const SAMPLES: Record<number, Omit<EventData, "at">> = {
+  1: { kind: "refund-requested", actor: "Olivia Martinez", subject: "Design Systems with Tailwind", url: "/admin/refunds" },
+  2: { kind: "question", actor: "Liam Thompson", subject: "Your First TypeScript Program", url: `${LESSON}#comment-1` },
+  10: { kind: "seat-claimed", actor: "Priya Nair", subject: "Introduction to TypeScript", url: "/team" },
+};
+const REPLY: Omit<EventData, "at"> = {
+  kind: "reply", actor: "Sarah Chen", subject: "Your First TypeScript Program", url: `${LESSON}#comment-2`,
+};
 
 export async function action({ request }: Route.ActionArgs) {
   const userId = await getCurrentUserId(request);
-  const parsed = parseFormData(await request.formData(), schema);
-  if (!userId || !parsed.success) throw data("Bad request", { status: 400 });
-  const id = parsed.data.id || null;
-  if (parsed.data.variant === "A") markOwnRead(userId, id);
-  else await markKnockRead(userId, id);
+  if (!userId) throw data("No user", { status: 401 });
+  await triggerKnock([userId], { ...(SAMPLES[userId] ?? REPLY), at: new Date().toISOString() });
   return { ok: true };
 }

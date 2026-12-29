@@ -1,12 +1,14 @@
-/* PROTOTYPE, variant B: nudging Knock's look towards Cadence's. */
+/* PROTOTYPE: nudging Knock's look towards Cadence's. */
 :root {
   --rnf-font-family-sanserif: var(--font-sans);
   --rnf-color-brand-500: var(--primary);
   --rnf-color-brand-700: var(--primary);
-  --rnf-unseen-badge-bg-color: var(--primary);
+  --rnf-unseen-badge-bg-color: var(--color-red-600);
   --rnf-notification-cell-unread-dot-bg-color: var(--primary);
   --rnf-notification-cell-unread-dot-border-color: var(--primary);
   --rnf-notification-cell-active-bg-color: var(--accent);
-  --rnf-notification-feed-popover-max-w: 320px;
+  --rnf-notification-feed-popover-max-w: 340px;
   --rnf-notification-feed-popover-border-radius: var(--radius);
 }
+.rnf-unseen-badge__count { color: white; }
+.prototype-panel .rnf-notification-feed { height: 100%; background: transparent; }

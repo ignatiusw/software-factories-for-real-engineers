@@ -42,7 +42,9 @@ interface SidebarProps {
   recentCourses?: RecentCourse[];
   isTeamAdmin?: boolean;
   /** PROTOTYPE */
-  bell?: (isDark: boolean) => React.ReactNode;
+  headerSlot?: React.ReactNode;
+  /** PROTOTYPE */
+  navSlot?: React.ReactNode;
 }
 
 interface NavItem {
@@ -119,7 +121,8 @@ export function Sidebar({
   currentUser,
   recentCourses = [],
   isTeamAdmin = false,
-  bell,
+  headerSlot,
+  navSlot,
 }: SidebarProps) {
   const currentUserRole = currentUser?.role ?? null;
   const [isDark, setIsDark] = useState(false);
@@ -143,10 +146,11 @@ export function Sidebar({
         <NavLink to="/" className="text-lg font-bold tracking-tight">
           Cadence
         </NavLink>
-        {bell?.(isDark)}
+        {headerSlot}
       </div>
 
       <nav className="flex-1 space-y-1 p-3">
+        {navSlot}
         {navItems
           .filter((item) => isVisible(item, currentUserRole))
           .map((item) => (

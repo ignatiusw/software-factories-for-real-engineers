@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { Outlet } from "react-router";
+import { NavLink, Outlet } from "react-router";
 import type { Route } from "./+types/layout.app";
 import { Sidebar } from "~/components/sidebar";
 import { DevUI } from "~/components/dev-ui";
@@ -8,13 +8,12 @@ import { getCurrentUserId, getDevCountry } from "~/lib/session";
 import { getCountryTierInfo, COUNTRIES } from "~/lib/ppp";
 import { eq, and, or, sql, desc, exists } from "drizzle-orm";
 import { db } from "~/db";
-import { OwnBell } from "~/prototype-notifications/own-bell";
+import { Bell } from "lucide-react";
+import { cn } from "~/lib/utils";
 import { PrototypeSwitcher, toVariant } from "~/prototype-notifications/switcher";
-import { readOwnFeed } from "~/prototype-notifications/build.server";
-import { readKnockFeed } from "~/prototype-notifications/knock-read.server";
-import { getLastSend } from "~/prototype-notifications/thread.server";
+import { knockUserId } from "~/prototype-notifications/knock-send.server";
 
-const KnockBell = lazy(() => import("~/prototype-notifications/knock-bell"));
+const KnockApp = lazy(() => import("~/prototype-notifications/knock-app"));
 import {
   users,
   courses,
@@ -197,28 +196,15 @@ function getRecentlyProgressedCourses(userId: number, limit: number = 3) {
 }
 
 // PROTOTYPE
-async function loadPrototype(request: Request, userId: number | null) {
+function loadPrototype(request: Request, userId: number | null) {
   const cookie = /prototype_variant=(\w)/.exec(request.headers.get("Cookie") ?? "");
-  const variant = toVariant(
-    new URL(request.url).searchParams.get("variant") ?? cookie?.[1]
-  );
-  const start = performance.now();
-  const feed =
-    !userId || variant === "B"
-      ? null
-      : variant === "A"
-        ? readOwnFeed(userId)
-        : await readKnockFeed(userId);
   return {
-    variant,
-    feed,
-    readMs: performance.now() - start,
-    lastSend: getLastSend(),
+    variant: toVariant(new URL(request.url).searchParams.get("variant") ?? cookie?.[1]),
     knock: userId
       ? {
           apiKey: process.env.KNOCK_PUBLIC_API_KEY ?? "",
           feedId: process.env.KNOCK_FEED_CHANNEL_ID ?? "",
-          userId: `proto-${userId}`,
+          userId: knockUserId(userId),
         }
       : null,
   };
@@ -252,7 +238,7 @@ export async function loader({ request }: Route.LoaderArgs) {
     : [];
 
   return {
-    prototype: await loadPrototype(request, currentUserId),
+    prototype: loadPrototype(request, currentUserId),
     users: users.map((u) => ({ id: u.id, name: u.name, role: u.role })),
     currentUser: currentUser
       ? {
@@ -281,8 +267,15 @@ export default function AppLayout({ loaderData }: Route.ComponentProps) {
     isTeamAdmin: userIsTeamAdmin,
     prototype,
   } = loaderData;
+  // PROTOTYPE: places in the shell that the current variant draws into.
+  const { variant, knock } = prototype;
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
+  const [header, setHeader] = useState<HTMLElement | null>(null);
+  const [topBar, setTopBar] = useState<HTMLElement | null>(null);
+  const [panel, setPanel] = useState<HTMLElement | null>(null);
+  const [navCount, setNavCount] = useState<HTMLElement | null>(null);
+  const [page, setPageSlot] = useState<HTMLElement | null>(null);
 
   return (
     <div className="flex h-screen overflow-hidden">
@@ -290,19 +283,48 @@ export default function AppLayout({ loaderData }: Route.ComponentProps) {
         currentUser={currentUser}
         recentCourses={recentCourses}
         isTeamAdmin={userIsTeamAdmin}
-        bell={(isDark) =>
-          prototype.feed ? (
-            <OwnBell feed={prototype.feed} variant={prototype.variant} />
-          ) : prototype.knock && mounted ? (
-            <Suspense fallback={null}>
-              <KnockBell config={prototype.knock} isDark={isDark} />
-            </Suspense>
+        headerSlot={<div ref={setHeader} />}
+        navSlot={
+          variant === "C" && currentUser ? (
+            <NavLink
+              to="/notifications"
+              className={({ isActive }) =>
+                cn(
+                  "flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors",
+                  isActive
+                    ? "bg-sidebar-accent text-sidebar-accent-foreground"
+                    : "text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+                )
+              }
+            >
+              <Bell className="size-4" />
+              <span className="flex-1">Notifications</span>
+              <span ref={setNavCount} />
+            </NavLink>
           ) : null
         }
       />
-      <main className="flex-1 overflow-y-auto">
-        <Outlet />
-      </main>
+      <div className="flex min-w-0 flex-1 flex-col">
+        {variant === "B" && currentUser && (
+          <header
+            ref={setTopBar}
+            className="flex h-14 shrink-0 items-center justify-end border-b px-4"
+          />
+        )}
+        <main className="flex-1 overflow-y-auto">
+          <Outlet context={{ setPageSlot, variant }} />
+        </main>
+      </div>
+      <div ref={setPanel} />
+      {knock && mounted && (
+        <Suspense fallback={null}>
+          <KnockApp
+            config={knock}
+            variant={variant}
+            slots={{ header, topBar, panel, navCount, page }}
+          />
+        </Suspense>
+      )}
       <DevUI
         users={users}
         currentUser={currentUser}
@@ -310,11 +332,7 @@ export default function AppLayout({ loaderData }: Route.ComponentProps) {
         countryTierInfo={countryTierInfo}
         countries={countries}
       />
-      <PrototypeSwitcher
-        current={prototype.variant}
-        readMs={prototype.readMs}
-        lastSend={prototype.lastSend}
-      />
+      <PrototypeSwitcher current={variant} />
       <Toaster position="bottom-right" richColors closeButton />
     </div>
   );

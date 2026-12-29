@@ -1,19 +1,14 @@
-// PROTOTYPE, variants B and C: sending. Email would be a step added to the workflow in
-// Knock's dashboard, plus each person's address passed with the recipient here.
+// PROTOTYPE: sending to Knock. Its own user ids, so the build-or-buy prototype's feeds stay as they were.
 import Knock from "@knocklabs/node";
-import type { ReplyEvent } from "./thread.server";
+import type { EventData } from "./events";
 
 let client: Knock | undefined;
-export const knock = () => (client ??= new Knock({ apiKey: process.env.KNOCK_API_KEY }));
-export const knockUserId = (userId: number) => `proto-${userId}`;
+const knock = () => (client ??= new Knock({ apiKey: process.env.KNOCK_API_KEY }));
+export const knockUserId = (userId: number) => `proto-bell-${userId}`;
 
-export async function triggerKnock(event: ReplyEvent) {
+export async function triggerKnock(recipientIds: number[], event: EventData) {
   await knock().workflows.trigger("new-reply", {
-    recipients: event.recipientIds.map((id) => ({ id: knockUserId(id) })),
-    data: {
-      replier_name: event.replierName,
-      lesson_title: event.lessonTitle,
-      url: event.url,
-    },
+    recipients: recipientIds.map((id) => ({ id: knockUserId(id) })),
+    data: { ...event, replier_name: event.actor, lesson_title: event.subject },
   });
 }

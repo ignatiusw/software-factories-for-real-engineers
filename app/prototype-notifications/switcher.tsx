@@ -1,27 +1,20 @@
-// PROTOTYPE. Floating bar: flips variants and shows what each one cost on this page load.
+// PROTOTYPE. Floating bar: flips variants and says what each one is testing.
 import { useCallback, useEffect } from "react";
-import { useSearchParams } from "react-router";
+import { useFetcher, useSearchParams } from "react-router";
 
-const NAMES = {
-  A: "Build: our table, our list",
-  B: "Buy: Knock's bell and feed",
-  C: "Mix: Knock's feed, our list",
+const VARIANTS = {
+  A: { name: "Logo bell, popover", rule: "Opening clears the badge. Clicking one reads it." },
+  B: { name: "Top bar bell, side panel", rule: "Opening changes nothing. Click one, or its tick, to read it." },
+  C: { name: "Nav row, full page", rule: "Opening the page reads everything." },
 };
-export type Variant = keyof typeof NAMES;
+export type Variant = keyof typeof VARIANTS;
 const KEYS: Variant[] = ["A", "B", "C"];
 export const toVariant = (value: string | null | undefined): Variant =>
   KEYS.find((k) => k === value) ?? "A";
 
-export function PrototypeSwitcher({
-  current,
-  readMs,
-  lastSend,
-}: {
-  current: Variant;
-  readMs: number;
-  lastSend: { at: string; summary: string } | null;
-}) {
+export function PrototypeSwitcher({ current }: { current: Variant }) {
   const [, setParams] = useSearchParams();
+  const fetcher = useFetcher();
 
   // Remembered in a cookie so the variant survives clicking around the app.
   useEffect(() => {
@@ -48,17 +41,26 @@ export function PrototypeSwitcher({
   }, [move]);
 
   if (!import.meta.env.DEV) return null;
-
+  const button = "rounded bg-fuchsia-900/60 px-2 py-0.5 hover:bg-fuchsia-900 disabled:opacity-50";
   return (
-    <div className="fixed bottom-4 left-1/2 z-[1000] w-max max-w-[60vw] -translate-x-1/2 rounded-2xl bg-fuchsia-700 px-4 py-2 text-white shadow-xl">
+    <div className="fixed bottom-4 left-1/2 z-[1000] w-max -translate-x-1/2 rounded-2xl bg-fuchsia-700 px-4 py-2 text-white shadow-xl">
       <div className="flex items-center justify-center gap-4 text-sm font-semibold">
         <button aria-label="Previous variant" onClick={() => move(-1)}>←</button>
-        <span>{current} ({NAMES[current]})</span>
+        <span>{current} ({VARIANTS[current].name})</span>
         <button aria-label="Next variant" onClick={() => move(1)}>→</button>
       </div>
-      <div className="mt-1 text-center text-xs text-fuchsia-100">
-        Feed read on the server: {current === "B" ? "none, the browser fetches it" : `${readMs.toFixed(1)}ms`}
-        {lastSend && <> · Last Reply {lastSend.summary}</>}
+      <div className="mt-1 text-center text-xs text-fuchsia-100">{VARIANTS[current].rule}</div>
+      <div className="mt-1.5 flex justify-center gap-2 text-xs">
+        <button
+          className={button}
+          disabled={fetcher.state !== "idle"}
+          onClick={() => fetcher.submit(null, { method: "post", action: "/api/prototype-notifications" })}
+        >
+          Send me one
+        </button>
+        <button className={button} onClick={() => window.dispatchEvent(new Event("prototype:unread"))}>
+          Make 3 unread
+        </button>
       </div>
     </div>
   );
