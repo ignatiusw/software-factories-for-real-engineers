@@ -15,7 +15,10 @@ import type { Route } from "./+types/admin.refunds";
 import { db } from "~/db";
 import { users, UserRole } from "~/db/schema";
 import { getCurrentUserId } from "~/lib/session";
-import { sendDueNotificationsInBackground } from "~/lib/notifications.server";
+import {
+  countStuckNotifications,
+  sendDueNotificationsInBackground,
+} from "~/lib/notifications.server";
 import { parseFormData } from "~/lib/validation";
 import {
   approveRefundRequest,
@@ -106,6 +109,7 @@ export async function loader({ request, url }: Route.LoaderArgs) {
   const linkedId = parseLinkedRefundId(url.searchParams);
 
   return {
+    stuckNotifications: countStuckNotifications(),
     linkedRequest:
       linkedId === null
         ? null
@@ -242,6 +246,34 @@ function DecidedNotice({ decision }: { decision: DecidedRequest }) {
         ? `${formatPrice(decision.amountRefunded)} was refunded.`
         : `Reason: ${decision.declineReason}`}
     </p>
+  );
+}
+
+function StuckNotificationsNotice({
+  waiting,
+  failed,
+}: Route.ComponentProps["loaderData"]["stuckNotifications"]) {
+  if (waiting === 0 && failed === 0) return null;
+
+  return (
+    <div
+      role="status"
+      className="mb-6 flex gap-3 rounded-lg border border-destructive/50 p-4 text-sm"
+    >
+      <AlertTriangle className="mt-0.5 size-4 shrink-0 text-destructive" />
+      <div>
+        <p className="font-medium">
+          Some notifications haven&apos;t been sent
+        </p>
+        <p className="mt-1 text-muted-foreground">
+          {waiting > 0 &&
+            `${waiting} ${waiting === 1 ? "has" : "have"} waited more than 15 minutes and ${waiting === 1 ? "is" : "are"} still being retried. `}
+          {failed > 0 &&
+            `${failed} failed for good and won't be tried again. `}
+          The server log says why.
+        </p>
+      </div>
+    </div>
   );
 }
 
@@ -527,7 +559,7 @@ export function HydrateFallback() {
 }
 
 export default function AdminRefunds({ loaderData }: Route.ComponentProps) {
-  const { requests, linkedRequest } = loaderData;
+  const { requests, linkedRequest, stuckNotifications } = loaderData;
   const highlightedId = useHighlightedRequest(
     linkedRequest?.status === "pending" ? linkedRequest.id : null
   );
@@ -558,6 +590,8 @@ export default function AdminRefunds({ loaderData }: Route.ComponentProps) {
             : `${requests.length} pending, oldest first`}
         </p>
       </div>
+
+      <StuckNotificationsNotice {...stuckNotifications} />
 
       {linkedRequest && linkedRequest.status !== "pending" && (
         <DecidedNotice decision={linkedRequest} />

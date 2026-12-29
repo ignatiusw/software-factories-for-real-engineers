@@ -129,7 +129,11 @@ beforeEach(() => {
 
 describe("who can decide refund requests", () => {
   const nonAdmins = [
-    { who: "the course's instructor", id: () => base.instructor.id, status: 403 },
+    {
+      who: "the course's instructor",
+      id: () => base.instructor.id,
+      status: 403,
+    },
     { who: "the student", id: () => base.user.id, status: 403 },
     { who: "a signed-out visitor", id: () => null, status: 401 },
   ];
@@ -281,10 +285,10 @@ const decline = () =>
   });
 
 // Long enough for a kept notification to be due again.
-const DAY = 86_400_000;
+const HOUR = 3_600_000;
 
 async function sendAgainLater() {
-  vi.setSystemTime(Date.now() + DAY);
+  vi.setSystemTime(Date.now() + HOUR);
   await sendDueNotifications();
 }
 
@@ -460,5 +464,58 @@ describe("notifying the student of a decision", () => {
     // It counted as accepted, so it isn't printed again.
     await sendAgainLater();
     expect(console.log).toHaveBeenCalledOnce();
+  });
+});
+
+describe("telling admins that notifications are stuck", () => {
+  const NOTICE = "Some notifications haven't been sent";
+  const MINUTE = 60_000;
+  const start = new Date("2026-12-29T12:00:00Z").getTime();
+
+  const readPageAt = async (ms: number) => {
+    vi.setSystemTime(start + ms);
+    await sendDueNotifications();
+    return readPage(otherAdminId, "/admin/refunds");
+  };
+
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: start });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    gateway.behavior = "fail";
+    await approve();
+    await vi.waitFor(() => expect(console.error).toHaveBeenCalledOnce());
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("says nothing for the first 15 minutes", async () => {
+    expect(await readPageAt(15 * MINUTE)).not.toContain(NOTICE);
+  });
+
+  it("says when one has waited more than 15 minutes", async () => {
+    const page = await readPageAt(16 * MINUTE);
+
+    expect(page).toContain(NOTICE);
+    expect(page).toContain(
+      "1 has waited more than 15 minutes and is still being retried."
+    );
+    expect(page).not.toContain("won't be tried again");
+  });
+
+  it("says when one has failed for good", async () => {
+    const page = await readPageAt(24 * HOUR);
+
+    expect(page).toContain(NOTICE);
+    expect(page).toContain("1 failed for good and won't be tried again.");
+    expect(page).not.toContain("still being retried");
+  });
+
+  it("stops once it has been sent", async () => {
+    expect(await readPageAt(16 * MINUTE)).toContain(NOTICE);
+
+    gateway.behavior = "accept";
+    expect(await readPageAt(30 * MINUTE)).not.toContain(NOTICE);
   });
 });
