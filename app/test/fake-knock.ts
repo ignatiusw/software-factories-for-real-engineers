@@ -23,6 +23,11 @@ export function seedKnockPrefix(testDb: ReturnType<typeof createTestDb>) {
   testDb.insert(schema.knockPrefix).values({ prefix: TEST_PREFIX }).run();
 }
 
+const preferencesSchema = z.object({
+  __persistence_strategy__: z.enum(["merge", "replace"]).default("replace"),
+  workflows: z.record(z.unknown()),
+});
+
 const triggerSchema = z.object({
   recipients: z.array(z.object({ id: z.string(), email: z.string() })),
   data: z.record(z.unknown()),
@@ -42,6 +47,12 @@ export function fakeKnock() {
     pages: [[]] as string[][],
     /** Rows that Knock accepts a change to but leaves as they are. */
     skippedRowIds: "",
+    /**
+     * What each person Knock has seen chose, by their ID and then by workflow.
+     * Knock's docs don't say what it does about anyone else. This answers 404,
+     * the harder case.
+     */
+    choices: new Map<string, Record<string, unknown>>(),
     /** What the only request triggered. */
     get trigger() {
       if (requests.length !== 1) {
@@ -99,6 +110,33 @@ export function fakeKnock() {
         headers: knock.skippedRowIds
           ? { "x-ratelimited-message_ids": knock.skippedRowIds }
           : {},
+      });
+    }
+    const [, userId, isPreferences] =
+      /^\/v1\/users\/([^/]+)(\/preferences\/default)?$/.exec(pathname) ?? [];
+    if (userId && !isPreferences) {
+      knock.choices.set(userId, knock.choices.get(userId) ?? {});
+      return Response.json({ __typename: "User", id: userId });
+    }
+    if (userId) {
+      const saved = knock.choices.get(userId);
+      if (!saved) {
+        return Response.json(
+          { code: "resource_missing", message: "Not found", status: 404 },
+          { status: 404 }
+        );
+      }
+      if (init.method?.toUpperCase() === "PUT") {
+        const change = preferencesSchema.parse(JSON.parse(String(init.body)));
+        // Knock merges deeper than this, but we only ever set one thing.
+        knock.choices.set(userId, {
+          ...(change.__persistence_strategy__ === "merge" && saved),
+          ...change.workflows,
+        });
+      }
+      return Response.json({
+        id: "default",
+        workflows: knock.choices.get(userId),
       });
     }
     return Response.json({ workflow_run_id: "run_1" });

@@ -21,7 +21,7 @@ Set these in `.env` in development, and in the server's environment in productio
 
 | Knock keys (the first four) | What happens |
 | --- | --- |
-| None | The app works, Notifications go to the server log, and the bell says it isn't set up |
+| None | The app works, Notifications go to the server log, and the bell says it isn't set up. Email switches in Settings are logged, not saved |
 | Any | Every setting is needed except the last two. If one is missing, the app doesn't start and says which |
 | Production | The same, but having no Knock keys isn't allowed either |
 
