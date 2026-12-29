@@ -15,3 +15,6 @@ try {
   console.error(error instanceof Error ? error.message : error);
   process.exitCode = 1;
 }
+
+// Makes this a module, which the "await" above needs.
+export {};
