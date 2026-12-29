@@ -1,27 +1,41 @@
 import {
   and,
   eq,
+  inArray,
   isNotNull,
   isNull,
   lt,
   lte,
+  ne,
   notInArray,
   type SQL,
 } from "drizzle-orm";
 import { db } from "~/db";
 import {
+  comments,
+  courses,
+  lessons,
+  modules,
   NotificationType,
   pendingNotifications,
+  purchases,
+  refunds,
   RefundStatus,
+  UserRole,
   users,
 } from "~/db/schema";
+import { commentPath } from "~/lib/comment-link";
+import { quoteComment } from "~/lib/comment-quote.server";
 import { knockGateway } from "~/lib/knock-gateway.server";
 import {
   notificationEventSchema,
+  type CommentNotificationData,
   type NotificationEvent,
 } from "~/lib/notification-events";
 import { STUCK_AFTER_MINUTES } from "~/lib/notification-limits";
 import { findRefundDecision } from "~/lib/refund-decisions.server";
+import { describeMaxRefund } from "~/lib/refund-copy";
+import type { RefundTerms } from "~/lib/refunds.server";
 import { formatPrice } from "~/lib/utils";
 
 // ─── Notifications ───
@@ -37,7 +51,7 @@ import { formatPrice } from "~/lib/utils";
 function saveNotification(
   recipientId: number,
   event: NotificationEvent,
-  subject: { commentId: number } | { refundId: number }
+  subject?: { commentId: number } | { refundId: number }
 ) {
   const recipient = db
     .select({ email: users.email })
@@ -54,6 +68,83 @@ function saveNotification(
       ...subject,
     })
     .run();
+}
+
+/**
+ * Tells every admin about a new refund request, except the student who made it,
+ * who gets a receipt instead. Call after the request is written, with what a
+ * refund would do.
+ */
+export function saveRefundRequestNotifications(
+  refundId: number,
+  terms: RefundTerms
+) {
+  const request = db
+    .select({
+      studentId: users.id,
+      studentName: users.name,
+      courseTitle: courses.title,
+      amountPaid: purchases.amountPaid,
+    })
+    .from(refunds)
+    .innerJoin(purchases, eq(refunds.purchaseId, purchases.id))
+    .innerJoin(users, eq(purchases.userId, users.id))
+    .innerJoin(courses, eq(purchases.courseId, courses.id))
+    .where(eq(refunds.id, refundId))
+    .get();
+  if (!request) throw new Error(`Refund request ${refundId} not found.`);
+
+  const { studentId, studentName, courseTitle, amountPaid } = request;
+
+  const admins = db
+    .select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.role, UserRole.Admin), ne(users.id, studentId)))
+    .all();
+
+  for (const admin of admins) {
+    saveNotification(
+      admin.id,
+      {
+        type: NotificationType.RefundRequest,
+        data: {
+          refundRequestId: refundId,
+          studentName,
+          courseTitle,
+          // formatPrice calls nothing "Free".
+          maxRefund:
+            terms.maxAmount > 0 ? formatPrice(terms.maxAmount) : "$0.00",
+        },
+      },
+      { refundId }
+    );
+  }
+
+  saveNotification(
+    studentId,
+    {
+      type: NotificationType.RefundReceipt,
+      data: {
+        refundRequestId: refundId,
+        studentName,
+        courseTitle,
+        amountPaid: formatPrice(amountPaid),
+        maxRefundNote: describeMaxRefund(terms) || null,
+        consequence: describeRefundConsequence(terms),
+      },
+    },
+    { refundId }
+  );
+}
+
+/** What any refund would end, in words for the student. Null if nothing. */
+function describeRefundConsequence(terms: RefundTerms) {
+  if (terms.isTeamPurchase) {
+    return "Any refund, even a partial one, stops the coupons for its unclaimed seats from working.";
+  }
+  return terms.endsEnrollment
+    ? "Any refund, even a partial one, ends the access this purchase paid for."
+    : null;
 }
 
 /**
@@ -87,6 +178,94 @@ export function saveRefundDecisionNotification(
       },
     },
     { refundId }
+  );
+}
+
+/**
+ * Tells the buyer of a team purchase that someone claimed one of its seats,
+ * unless they claimed it themselves.
+ */
+export function saveSeatClaimedNotification(
+  purchaseId: number,
+  claimantId: number
+) {
+  const purchase = db
+    .select({ buyerId: purchases.userId, courseTitle: courses.title })
+    .from(purchases)
+    .innerJoin(courses, eq(purchases.courseId, courses.id))
+    .where(eq(purchases.id, purchaseId))
+    .get();
+  if (!purchase) throw new Error(`Purchase ${purchaseId} not found.`);
+  if (purchase.buyerId === claimantId) return;
+
+  const claimant = db
+    .select({ name: users.name })
+    .from(users)
+    .where(eq(users.id, claimantId))
+    .get();
+  if (!claimant) throw new Error(`User ${claimantId} not found.`);
+
+  saveNotification(purchase.buyerId, {
+    type: NotificationType.SeatClaimed,
+    data: {
+      teamPurchaseId: purchaseId,
+      claimantName: claimant.name,
+      courseTitle: purchase.courseTitle,
+    },
+  });
+}
+
+function findCommentForNotification(commentId: number) {
+  const comment = db
+    .select({
+      body: comments.body,
+      parentId: comments.parentId,
+      authorId: users.id,
+      authorName: users.name,
+      lessonId: lessons.id,
+      lessonTitle: lessons.title,
+      courseId: courses.id,
+      courseTitle: courses.title,
+      courseSlug: courses.slug,
+      instructorId: courses.instructorId,
+    })
+    .from(comments)
+    .innerJoin(users, eq(comments.userId, users.id))
+    .innerJoin(lessons, eq(comments.lessonId, lessons.id))
+    .innerJoin(modules, eq(lessons.moduleId, modules.id))
+    .innerJoin(courses, eq(modules.courseId, courses.id))
+    .where(eq(comments.id, commentId))
+    .get();
+  if (!comment) throw new Error(`Comment ${commentId} not found.`);
+
+  const { authorId, instructorId, courseId } = comment;
+  const data: CommentNotificationData = {
+    commentId,
+    threadId: comment.parentId ?? commentId,
+    courseId,
+    authorName: comment.authorName,
+    lessonTitle: comment.lessonTitle,
+    courseTitle: comment.courseTitle,
+    quote: quoteComment(comment.body),
+    commentPath: commentPath({
+      courseSlug: comment.courseSlug,
+      lessonId: comment.lessonId,
+      commentId,
+    }),
+  };
+  return { authorId, instructorId, data };
+}
+
+/** Tells the course's instructor about a new Question, unless they asked it. */
+export function saveQuestionNotification(questionId: number) {
+  const { authorId, instructorId, data } =
+    findCommentForNotification(questionId);
+  if (authorId === instructorId) return;
+
+  saveNotification(
+    instructorId,
+    { type: NotificationType.NewQuestion, data },
+    { commentId: questionId }
   );
 }
 
@@ -125,6 +304,7 @@ const keysBeingSent = (globalThis.notificationKeysBeingSent ??= new Set());
  */
 export async function sendDueNotifications() {
   const now = new Date();
+  deleteOutdatedNotifications();
   giveUpOnOldNotifications(now);
   deleteOldFailures(now);
 
@@ -137,6 +317,29 @@ export async function sendDueNotifications() {
 
 function timeBefore(now: Date, ms: number) {
   return new Date(now.getTime() - ms).toISOString();
+}
+
+/**
+ * Deletes what is still waiting to be sent or retried but no longer worth
+ * telling anyone: a refund request that has been decided. The student's receipt
+ * and decision are about the same request, and still go.
+ */
+function deleteOutdatedNotifications() {
+  const decidedRequests = db
+    .select({ id: refunds.id })
+    .from(refunds)
+    .where(ne(refunds.status, RefundStatus.Requested));
+
+  db.delete(pendingNotifications)
+    .where(
+      and(
+        isNull(pendingNotifications.failedAt),
+        notInArray(pendingNotifications.idempotencyKey, [...keysBeingSent]),
+        eq(pendingNotifications.type, NotificationType.RefundRequest),
+        inArray(pendingNotifications.refundId, decidedRequests)
+      )
+    )
+    .run();
 }
 
 function giveUpOnOldNotifications(now: Date) {
@@ -232,6 +435,31 @@ export function sendDueNotificationsInBackground() {
   sendDueNotifications().catch((error: unknown) => {
     console.error("[notification] Could not send due notifications:", error);
   });
+}
+
+// ─── Changing what was sent ───
+// Tried once, in the background. The event it follows stands either way.
+
+/**
+ * Marks a decided refund request as read in every admin's bell, without making
+ * the caller wait. Never throws.
+ */
+export function markRefundRequestAsReadInBackground(refundId: number) {
+  markRefundRequestAsRead(refundId).catch((error: unknown) => {
+    console.error(
+      `[notification] Could not mark refund request ${refundId} as read:`,
+      error
+    );
+  });
+}
+
+async function markRefundRequestAsRead(refundId: number) {
+  const rowIds = await knockGateway.findRows({
+    workflow: "refund-request",
+    idName: "refund_request_id",
+    id: refundId,
+  });
+  if (rowIds.length > 0) await knockGateway.markRowsAsRead(rowIds);
 }
 
 // ─── Failures ───

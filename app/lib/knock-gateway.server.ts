@@ -14,6 +14,9 @@ import {
 const TIMEOUT_MS = 10_000;
 const FEED_TOKEN_SECONDS = 60 * 60;
 
+/** Knock doesn't say how many rows one call may change. This many is safe. */
+const ROWS_PER_CALL = 50;
+
 export type OutgoingNotification = NotificationEvent & {
   /** The same on every try, so Knock can ignore repeats. */
   idempotencyKey: string;
@@ -30,6 +33,16 @@ export type FeedAccess = {
   feedChannelId: string;
 };
 
+/** Which bell rows to find: those whose event data has this ID. */
+export type RowSearch = {
+  /** The name of its folder in knock/workflows. */
+  workflow: string;
+  /** What the workflow's data calls the ID, like "refund_request_id". */
+  idName: string;
+  /** Cadence's own ID, without the prefix. */
+  id: number;
+};
+
 export interface KnockGateway {
   /**
    * Resolves once the notification is accepted, and rejects if it isn't. Must
@@ -42,6 +55,13 @@ export interface KnockGateway {
    * Knock, so only ask for the person who is signed in.
    */
   getFeedAccess(userId: number): Promise<FeedAccess | null>;
+  /**
+   * Finds everyone's bell rows about something, and gives their IDs in Knock.
+   * Knock can't find rows that are more than 30 days old.
+   */
+  findRows(search: RowSearch): Promise<string[]>;
+  /** Marks rows as seen and as read. They stay in the bell. */
+  markRowsAsRead(rowIds: string[]): Promise<void>;
 }
 
 /** Used when there are no Knock keys. Logging a notification accepts it. */
@@ -54,6 +74,11 @@ const logGateway: KnockGateway = {
   async getFeedAccess() {
     return null;
   },
+  // Without Knock there are no rows.
+  async findRows() {
+    return [];
+  },
+  async markRowsAsRead() {},
 };
 
 /**
@@ -80,11 +105,29 @@ function createRealGateway(settings: NotificationSettings): KnockGateway {
     maxRetries: 0,
   });
 
+  /**
+   * Makes one change to some rows. Knock changes a row once a second at most,
+   * and only a header says that it skipped one.
+   */
+  async function changeRows(
+    change: "markAsSeen" | "markAsRead",
+    ids: string[]
+  ) {
+    const { response } = await withTimeLimit((signal) =>
+      knock.messages.batch[change](
+        { message_ids: ids },
+        { signal }
+      ).withResponse()
+    );
+    const skipped = response.headers.get("x-ratelimited-message_ids");
+    if (skipped) throw new Error(`Knock skipped ${change} for rows ${skipped}`);
+  }
+
   return {
     async send({ idempotencyKey, recipient, ...event }) {
       const prefix = readKnockPrefix(settings);
       const idFor = (id: number) => `${prefix}${id}`;
-      const { workflow, data } = toKnockMessage(event, {
+      const { workflow, data, cancellationKey } = toKnockMessage(event, {
         idFor,
         urlFor: (path) => new URL(path, settings.appUrl).href,
       });
@@ -104,6 +147,7 @@ function createRealGateway(settings: NotificationSettings): KnockGateway {
               from_address: settings.fromAddress,
               reply_to_address: settings.replyToAddress,
             },
+            cancellation_key: cancellationKey,
           },
           { idempotencyKey, signal }
         )
@@ -121,6 +165,33 @@ function createRealGateway(settings: NotificationSettings): KnockGateway {
         publicKey: settings.knock.publicKey,
         feedChannelId: settings.knock.feedChannelId,
       };
+    },
+
+    async findRows({ workflow, idName, id }) {
+      const prefix = readKnockPrefix(settings);
+
+      return withTimeLimit(async (signal) => {
+        const rowIds: string[] = [];
+        // Gets each further page as it is needed.
+        const rows = knock.messages.list(
+          {
+            trigger_data: JSON.stringify({ [idName]: `${prefix}${id}` }),
+            source: workflow,
+            channel_id: settings.knock.feedChannelId,
+          },
+          { signal }
+        );
+        for await (const row of rows) rowIds.push(row.id);
+        return rowIds;
+      });
+    },
+
+    async markRowsAsRead(rowIds) {
+      for (let start = 0; start < rowIds.length; start += ROWS_PER_CALL) {
+        const ids = rowIds.slice(start, start + ROWS_PER_CALL);
+        await changeRows("markAsSeen", ids);
+        await changeRows("markAsRead", ids);
+      }
     },
   };
 }

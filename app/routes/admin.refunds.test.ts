@@ -23,8 +23,12 @@ vi.mock("~/lib/knock-gateway.server", () => ({
   },
 }));
 
-import { sendDueNotifications } from "~/lib/notifications.server";
+import {
+  saveRefundRequestNotifications,
+  sendDueNotifications,
+} from "~/lib/notifications.server";
 import { refundRequestPath } from "~/lib/refund-links";
+import { getRefundTerms } from "~/lib/refunds.server";
 import type { Route } from "./+types/admin.refunds";
 import AdminRefunds, { action, loader } from "./admin.refunds";
 
@@ -353,7 +357,7 @@ describe("notifying the student of a decision", () => {
       await act();
 
       await vi.waitFor(() => expect(gateway.sent).toHaveLength(1));
-      expect(gateway.sent[0].data.accessNote).toBe(accessNote);
+      expect(gateway.sent[0].data).toMatchObject({ accessNote });
     }
   );
 
@@ -446,6 +450,150 @@ describe("notifying the student of a decision", () => {
     // It counted as accepted, so it isn't printed again.
     await sendAgainLater();
     expect(console.log).toHaveBeenCalledOnce();
+  });
+});
+
+describe("the admins' notifications of a request that gets decided", () => {
+  const decisions = [
+    { decision: "approved", act: approve },
+    { decision: "declined", act: decline },
+  ];
+
+  /** Adds a request with its notifications, as asking for a refund does. */
+  function requestRefund() {
+    const purchase = testDb
+      .insert(schema.purchases)
+      .values({
+        userId: base.user.id,
+        courseId: base.course.id,
+        amountPaid: 7900,
+      })
+      .returning()
+      .get();
+    const { id } = testDb
+      .insert(schema.refunds)
+      .values({ purchaseId: purchase.id, reason: "Not the right level for me" })
+      .returning()
+      .get();
+    saveRefundRequestNotifications(id, getRefundTerms(purchase));
+    return id;
+  }
+
+  /** Everyone's rows about a request: who has them, and whether they're done. */
+  const rowsAbout = (id: number, workflow: string) =>
+    gateway.rows
+      .filter(
+        (row) =>
+          row.workflow === workflow && row.data.refund_request_id === String(id)
+      )
+      .map(({ recipientId, seen, read }) => ({ recipientId, seen, read }));
+
+  const sentTypes = () => gateway.sent.map((sent) => sent.type).sort();
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    refundId = requestRefund();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each(decisions)(
+    "are marked as seen and read for every admin when $decision",
+    async ({ act }) => {
+      const otherRefundId = requestRefund();
+      await sendDueNotifications();
+
+      await act();
+
+      await vi.waitFor(() =>
+        expect(rowsAbout(refundId, "refund-request")).toEqual([
+          { recipientId: adminId, seen: true, read: true },
+          { recipientId: otherAdminId, seen: true, read: true },
+        ])
+      );
+      expect(rowsAbout(otherRefundId, "refund-request")).toEqual([
+        { recipientId: adminId, seen: false, read: false },
+        { recipientId: otherAdminId, seen: false, read: false },
+      ]);
+      expect(rowsAbout(refundId, "refund-decision")).toEqual([
+        { recipientId: base.user.id, seen: false, read: false },
+      ]);
+    }
+  );
+
+  it.each(decisions)(
+    "are deleted unsent when $decision first, while the student's still go",
+    async ({ act }) => {
+      await act();
+      await vi.waitFor(() => expect(gateway.sent).toHaveLength(2));
+      await sendAgainLater();
+
+      expect(sentTypes()).toEqual(["refund_decision", "refund_receipt"]);
+      expect(testDb.select().from(schema.pendingNotifications).all()).toEqual(
+        []
+      );
+    }
+  );
+
+  it("are not retried after the decision, even if not yet due", async () => {
+    gateway.behavior = "fail";
+    await sendDueNotifications();
+    expect(sentTypes()).toEqual([
+      "refund_receipt",
+      "refund_request",
+      "refund_request",
+    ]);
+    gateway.behavior = "accept";
+    gateway.sent.length = 0;
+
+    await approve();
+    await vi.waitFor(() => expect(gateway.sent).toHaveLength(1));
+
+    // Only the receipt is still waiting for its retry.
+    const waiting = testDb.select().from(schema.pendingNotifications).all();
+    expect(waiting.map((row) => row.type)).toEqual(["refund_receipt"]);
+    await sendAgainLater();
+    expect(sentTypes()).toEqual(["refund_decision", "refund_receipt"]);
+  });
+
+  it("stay unread if Knock fails, which is logged and not tried again", async () => {
+    await sendDueNotifications();
+    gateway.rowBehavior = "fail";
+
+    expect(await approve()).toEqual({ success: "Refund request approved." });
+
+    await vi.waitFor(() =>
+      expect(console.error).toHaveBeenCalledExactlyOnceWith(
+        expect.stringContaining(`refund request ${refundId}`),
+        new Error("Knock is down")
+      )
+    );
+    expect(await pendingIds()).not.toContain(refundId);
+
+    gateway.rowBehavior = "accept";
+    await sendAgainLater();
+    expect(gateway.rowCalls).toBe(1);
+  });
+
+  it("don't hold up the decision while Knock hangs", async () => {
+    await sendDueNotifications();
+    gateway.rowBehavior = "hang";
+
+    expect(await decline()).toEqual({ success: "Refund request declined." });
+
+    expect(await pendingIds()).not.toContain(refundId);
+    await vi.waitFor(() => expect(sentTypes()).toContain("refund_decision"));
+  });
+
+  it("are left alone when the decision is refused", async () => {
+    await sendDueNotifications();
+
+    expect(await approve("500")).toMatchObject({ init: { status: 409 } });
+
+    expect(gateway.rowCalls).toBe(0);
   });
 });
 

@@ -38,6 +38,10 @@ export function fakeKnock() {
   const knock = {
     requests,
     behavior: "accept" as "accept" | "fail" | "stall",
+    /** The IDs of the rows that a search finds, page by page. */
+    pages: [[]] as string[][],
+    /** Rows that Knock accepts a change to but leaves as they are. */
+    skippedRowIds: "",
     /** What the only request triggered. */
     get trigger() {
       if (requests.length !== 1) {
@@ -54,7 +58,7 @@ export function fakeKnock() {
     requests.push({
       url: String(input),
       headers: new Headers(init.headers),
-      body: JSON.parse(String(init.body)),
+      body: init.body ? JSON.parse(String(init.body)) : null,
     });
 
     if (knock.behavior === "fail") {
@@ -75,6 +79,26 @@ export function fakeKnock() {
       });
       return new Response(body, {
         headers: { "content-type": "application/json" },
+      });
+    }
+    const { pathname, searchParams } = new URL(String(input));
+    if (pathname === "/v1/messages") {
+      const page = Number(searchParams.get("after") ?? 0);
+      const isLast = page === knock.pages.length - 1;
+      return Response.json({
+        items: knock.pages[page].map((id) => ({ __typename: "Message", id })),
+        page_info: {
+          __typename: "PageInfo",
+          page_size: 50,
+          after: isLast ? null : String(page + 1),
+        },
+      });
+    }
+    if (pathname.startsWith("/v1/messages/batch/")) {
+      return Response.json([], {
+        headers: knock.skippedRowIds
+          ? { "x-ratelimited-message_ids": knock.skippedRowIds }
+          : {},
       });
     }
     return Response.json({ workflow_run_id: "run_1" });

@@ -65,6 +65,18 @@ export async function sendToKnock(event: NotificationEvent) {
 }
 
 /**
+ * After a batch, Knock cuts long text in `data`, but not in `activities`:
+ * https://docs.knock.app/designing-workflows/batch-function
+ */
+const cutAsKnockDoes = (data: Data): Data =>
+  Object.fromEntries(
+    Object.entries(data).map(([name, value]) => [
+      name,
+      typeof value === "string" ? value.slice(0, 256) : value,
+    ])
+  );
+
+/**
  * Fills in every template of a workflow. Throws if one uses something that
  * isn't in the data. Pass several events' data, oldest first, to see them
  * grouped. `knockEscapes` is for if Knock turns out to escape values itself.
@@ -87,10 +99,16 @@ export function renderWorkflow(
     activities: events.slice(0, 10),
     total_activities: events.length,
   };
-  const fill = (template: string): string =>
-    engine.parseAndRenderSync(template, scope);
+  const { steps } = readWorkflow(key);
+  const batchIndex = steps.findIndex((step) => step.type === "batch");
 
-  return readWorkflow(key).steps.map((step) => {
+  return steps.map((step, index) => {
+    const isAfterBatch = batchIndex !== -1 && index > batchIndex;
+    const stepScope = isAfterBatch
+      ? { ...scope, data: cutAsKnockDoes(events.at(-1) ?? {}) }
+      : scope;
+    const fill = (text: string): string =>
+      engine.parseAndRenderSync(text, stepScope);
     const { template } = step;
     const body = (name?: string) =>
       name === undefined ? undefined : fill(read("workflows", key, name));
