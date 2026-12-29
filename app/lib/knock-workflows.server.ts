@@ -3,6 +3,14 @@ import {
   refundDecisionLog,
   refundDecisionMessage,
 } from "~/lib/knock-workflows/refund-decision.server";
+import {
+  refundReceiptLog,
+  refundReceiptMessage,
+} from "~/lib/knock-workflows/refund-receipt.server";
+import {
+  refundRequestLog,
+  refundRequestMessage,
+} from "~/lib/knock-workflows/refund-request.server";
 import type { NotificationEvent } from "~/lib/notification-events";
 
 // ─── Knock workflows ───
@@ -36,6 +44,10 @@ export function toKnockMessage(
   switch (event.type) {
     case NotificationType.RefundDecision:
       return refundDecisionMessage(event.data, context);
+    case NotificationType.RefundRequest:
+      return refundRequestMessage(event.data, context);
+    case NotificationType.RefundReceipt:
+      return refundReceiptMessage(event.data, context);
   }
 }
 
@@ -44,5 +56,9 @@ export function toLogText(event: NotificationEvent): string {
   switch (event.type) {
     case NotificationType.RefundDecision:
       return refundDecisionLog(event.data);
+    case NotificationType.RefundRequest:
+      return refundRequestLog(event.data);
+    case NotificationType.RefundReceipt:
+      return refundReceiptLog(event.data);
   }
 }

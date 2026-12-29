@@ -1,0 +1,6 @@
+{{ data.student_name }} has asked for a refund for {{ data.course_title }}. The most that can be refunded is {{ data.max_refund }}.
+
+Review request: {{ data.request_url }}
+
+You're getting this because you're a Cadence admin.
+Email settings: {{ data.settings_url }}
