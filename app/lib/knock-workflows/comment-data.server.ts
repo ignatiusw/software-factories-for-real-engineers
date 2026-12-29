@@ -1,4 +1,5 @@
 import { oneLine, toSafeHtml } from "~/lib/knock-text";
+import type { OptionalEmailType } from "~/lib/email-choices";
 import type { KnockContext, KnockMessage } from "~/lib/knock-workflows.server";
 import type { CommentNotificationData } from "~/lib/notification-events";
 
@@ -8,8 +9,9 @@ import type { CommentNotificationData } from "~/lib/notification-events";
  * all their waiting emails.
  */
 export function commentMessage(
+  type: OptionalEmailType,
   data: CommentNotificationData,
-  { idFor, urlFor }: KnockContext
+  { idFor, urlFor, turnOffUrlFor }: KnockContext
 ): Pick<KnockMessage, "data" | "cancellationKey"> {
   const authorName = oneLine(data.authorName);
   const lessonTitle = oneLine(data.lessonTitle);
@@ -31,6 +33,7 @@ export function commentMessage(
       quote_html: toSafeHtml(data.quote),
       comment_url: urlFor(data.commentPath),
       settings_url: urlFor("/settings"),
+      turn_off_url: turnOffUrlFor(type),
     },
   };
 }

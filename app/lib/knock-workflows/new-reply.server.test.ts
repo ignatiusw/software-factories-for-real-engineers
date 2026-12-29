@@ -2,7 +2,12 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NotificationType } from "~/db/schema";
 import type { CommentNotificationData } from "~/lib/notification-events";
 import { seedKnockPrefix, TEST_PREFIX } from "~/test/fake-knock";
-import { readWorkflow, renderWorkflow, sendToKnock } from "~/test/knock-files";
+import {
+  readWorkflow,
+  renderWorkflow,
+  sendToKnock,
+  withoutLink,
+} from "~/test/knock-files";
 import { createTestDb } from "~/test/setup";
 
 let testDb: ReturnType<typeof createTestDb>;
@@ -58,6 +63,7 @@ const urlOf = (id: number) =>
 
 const FOOTER = `You're getting this because you commented in this thread. Replies to this email aren't posted to the thread.
 
+Turn off reply emails: <link>
 Email settings: https://cadence.test/settings`;
 
 it("sends the Reply, Thread and course IDs, and a key to cancel the Reply by", async () => {
@@ -99,7 +105,7 @@ it("emails one Reply", async () => {
   const { email } = await render(await send(31));
 
   expect(email.subject).toBe("Maya replied in a thread on Streams & Pipes");
-  expect(email.text?.trim()).toBe(`Cadence
+  expect(withoutLink(email.text)).toBe(`Cadence
 
 Maya replied in a thread on Streams & Pipes, in Q&A in Node.js: "Reply 31."
 
@@ -126,7 +132,7 @@ it("emails several Replies together, oldest first", async () => {
   expect(email.subject).toBe("2 new replies in a thread on Streams & Pipes");
   // "View thread" opens the oldest of them, which works even if the Question
   // has been deleted.
-  expect(email.text?.trim()).toBe(`Cadence
+  expect(withoutLink(email.text)).toBe(`Cadence
 
 There are 2 new replies in a thread on Streams & Pipes, in Q&A in Node.js:
 

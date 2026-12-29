@@ -2,7 +2,12 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NotificationType } from "~/db/schema";
 import type { CommentNotificationData } from "~/lib/notification-events";
 import { seedKnockPrefix, TEST_PREFIX } from "~/test/fake-knock";
-import { readWorkflow, renderWorkflow, sendToKnock } from "~/test/knock-files";
+import {
+  readWorkflow,
+  renderWorkflow,
+  sendToKnock,
+  withoutLink,
+} from "~/test/knock-files";
 import { createTestDb } from "~/test/setup";
 
 let testDb: ReturnType<typeof createTestDb>;
@@ -58,6 +63,7 @@ const urlOf = (id: number) =>
 
 const FOOTER = `You're getting this because you teach this course. Replies to this email aren't posted to the thread.
 
+Turn off question emails: <link>
 Email settings: https://cadence.test/settings`;
 
 it("sends the comment, Thread and course IDs, and a key to cancel the comment by", async () => {
@@ -99,7 +105,7 @@ it("emails one Question", async () => {
   const { email } = await render(await send(31));
 
   expect(email.subject).toBe("Maya asked a question on Streams & Pipes");
-  expect(email.text?.trim()).toBe(`Cadence
+  expect(withoutLink(email.text)).toBe(`Cadence
 
 Maya asked a question on Streams & Pipes, in Q&A in Node.js: "Question 31?"
 
@@ -124,7 +130,7 @@ it("emails several Questions together, oldest first", async () => {
   );
 
   expect(email.subject).toBe("2 new questions in Q&A in Node.js");
-  expect(email.text?.trim()).toBe(`Cadence
+  expect(withoutLink(email.text)).toBe(`Cadence
 
 There are 2 new questions in Q&A in Node.js:
 

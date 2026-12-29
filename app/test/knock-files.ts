@@ -64,6 +64,12 @@ export async function sendToKnock(event: NotificationEvent) {
   return knock.trigger;
 }
 
+/** An email's text, with <link> for the link that turns the emails off. */
+export const withoutLink = (text: string | undefined) =>
+  text
+    ?.trim()
+    .replace(/https:\/\/cadence\.test\/turn-off-emails\/\S+/, "<link>");
+
 /**
  * After a batch, Knock cuts long text in `data`, but not in `activities`:
  * https://docs.knock.app/designing-workflows/batch-function

@@ -6,7 +6,9 @@ import {
   seedKnockPrefix,
   TEST_PREFIX,
 } from "~/test/fake-knock";
+import { NOTIFICATION_EXAMPLES } from "~/test/notification-examples";
 import { createTestDb } from "~/test/setup";
+import { createTurnOffLinks } from "~/lib/turn-off-links.server";
 
 let testDb: ReturnType<typeof createTestDb>;
 let knock: ReturnType<typeof fakeKnock>;
@@ -84,6 +86,25 @@ describe("which settings the app starts with", () => {
 
     expect(log).toHaveBeenCalledOnce();
     expect(knock.requests).toEqual([]);
+  });
+
+  it.each([
+    { type: NotificationType.NewReply, hasLink: true },
+    { type: NotificationType.RefundRequest, hasLink: true },
+    { type: NotificationType.RefundReceipt, hasLink: false },
+  ])("logs a turn-off link that can be tried: $type", async (example) => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    await createKnockGateway({ NODE_ENV: "development" }).send({
+      ...notification,
+      ...NOTIFICATION_EXAMPLES[example.type][0],
+    });
+
+    const [, token] =
+      /\/turn-off-emails\/(\S+)/.exec(String(log.mock.calls[0])) ?? [];
+    expect(token ? createTurnOffLinks(null).read(token) : null).toEqual(
+      example.hasLink ? { userId: 12, type: example.type } : null
+    );
   });
 
   it("uses Knock with all of them", async () => {

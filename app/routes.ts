@@ -50,6 +50,11 @@ export default [
   ]),
   route("signup", "routes/signup.tsx"),
   route("login", "routes/login.tsx"),
+  route("turn-off-emails/:token", "routes/turn-off-emails.$token.ts"),
+  route(
+    "turn-off-emails/:token/confirm",
+    "routes/turn-off-emails.$token.confirm.tsx"
+  ),
   route("api/switch-user", "routes/api.switch-user.ts"),
   route("api/logout", "routes/api.logout.ts"),
   route("api/knock-token", "routes/api.knock-token.ts"),

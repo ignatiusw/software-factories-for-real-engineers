@@ -21,7 +21,8 @@
         "from_address": "{{ data.from_address }}",
         "reply_to_address": "{{ data.reply_to_address }}",
         "link_tracking": false,
-        "open_tracking": false
+        "open_tracking": false,
+        "json_overrides": "{\"headers\":{\"List-Unsubscribe\":\"<{{ data.turn_off_url }}>\",\"List-Unsubscribe-Post\":\"List-Unsubscribe=One-Click\"}}"
       },
       "template": {
         "settings": { "layout_key": "cadence" },

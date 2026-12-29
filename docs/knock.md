@@ -15,13 +15,13 @@ Set these in `.env` in development, and in the server's environment in productio
 | `EMAIL_FROM_ADDRESS` | The sender's address, without a name. Emails always say "Cadence". Resend must have verified its domain |
 | `EMAIL_REPLY_TO` | An inbox that a person reads, without a name |
 | `APP_URL` | Cadence's public web address with no path, for links in emails. In development, `http://localhost:5173` |
-| `TURN_OFF_LINK_SECRET` | Signs the links that turn emails off. At least 32 characters: `openssl rand -hex 32`. Changing it breaks the links in emails already sent |
+| `TURN_OFF_LINK_SECRET` | Signs the links that turn emails off. At least 32 characters: `openssl rand -hex 32`. Changing it breaks the links in emails already sent, so only do that if it leaks: whoever has it can turn off anyone's emails |
 | `EMAIL_TEST_ADDRESS` | Optional, and ignored in production. Where every email goes instead of Resend's test address |
 | `KNOCK_SERVICE_TOKEN` | Only for the push and promote commands. The app doesn't use it |
 
 | Knock keys (the first four) | What happens |
 | --- | --- |
-| None | The app works, Notifications go to the server log, and the bell says it isn't set up. Email switches in Settings are logged, not saved |
+| None | The app works, Notifications go to the server log, and the bell says it isn't set up. Email switches in Settings are logged, not saved. The log also has the links that turn emails off, so that you can try the page |
 | Any | Every setting is needed except the last two. If one is missing, the app doesn't start and says which |
 | Production | The same, but having no Knock keys isn't allowed either |
 
@@ -51,6 +51,7 @@ They live in `knock/` and are changed there, not in Knock's dashboard. A person 
 - Promote **before** deploying code that needs the change.
 - Pushing also rewrites the files in `knock/` as Knock stores them. Check the diff before committing.
 - A new type of Notification needs a folder in `knock/workflows`, a file in `app/lib/knock-workflows`, and examples in `app/test/notification-examples.ts`. The tests check that they match.
+- Everything sent to a workflow can be read in the recipient's browser. Never include a link or ID that lets them act for someone else.
 - In HTML and bell rows, only use the `_html` copy of text that people type.
 
 ## Before a release
@@ -59,6 +60,7 @@ Do this before each release, once `npm run knock:push` has put the release's wor
 
 - [ ] Run `npm run knock:check`, with Development's keys in `.env` and a seeded database. It sends one of each type, waits for them together, and fails if one doesn't arrive. It takes about a minute
 - [ ] Look at the bell in Cadence, with some rows in it: in light mode, in dark mode, and in a narrow window. The check can't do this, and leaves no rows to look at. Post a Reply as another user to get one
+- [ ] Open the turn-off link from a real email, and press your mail app's own Unsubscribe button. Both need an `APP_URL` that is on the internet, and Sandbox mode off
 
 The check sends to a person made up for that run, then deletes them from Knock. Sandbox mode stops Knock from handing emails to Resend, so an email counts as arrived once Knock has made it. The check doesn't show that Resend delivers.
 

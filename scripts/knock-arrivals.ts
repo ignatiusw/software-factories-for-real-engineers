@@ -187,8 +187,11 @@ export async function checkArrivals(
 
   const checks = Object.values(makeSamples(madeUpId)).map(
     ({ event, expected }): Check => ({
-      workflow: toKnockMessage(event, { idFor: String, urlFor: String })
-        .workflow,
+      workflow: toKnockMessage(event, {
+        idFor: String,
+        urlFor: String,
+        turnOffUrlFor: String,
+      }).workflow,
       event,
       expected,
       sendError: null,

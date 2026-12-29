@@ -55,7 +55,11 @@ export function createTestKnockGateway() {
       rows.push({
         id: `row-${rows.length + 1}`,
         recipientId: notification.recipient.id,
-        ...toKnockMessage(notification, { idFor: String, urlFor: String }),
+        ...toKnockMessage(notification, {
+          idFor: String,
+          urlFor: String,
+          turnOffUrlFor: String,
+        }),
         seen: false,
         read: false,
         archived: false,
