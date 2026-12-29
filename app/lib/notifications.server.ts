@@ -39,8 +39,20 @@ function saveNotification(
   event: NotificationEvent,
   subject: { commentId: number } | { refundId: number }
 ) {
+  const recipient = db
+    .select({ email: users.email })
+    .from(users)
+    .where(eq(users.id, recipientId))
+    .get();
+  if (!recipient) throw new Error(`User ${recipientId} not found.`);
+
   db.insert(pendingNotifications)
-    .values({ recipientId, ...event, ...subject })
+    .values({
+      recipientId,
+      recipientEmail: recipient.email,
+      ...event,
+      ...subject,
+    })
     .run();
 }
 
@@ -193,17 +205,10 @@ async function sendNotification(row: typeof pendingNotifications.$inferSelect) {
   keysBeingSent.add(row.idempotencyKey);
   try {
     const event = notificationEventSchema.parse(row);
-    const recipient = db
-      .select({ id: users.id, email: users.email })
-      .from(users)
-      .where(eq(users.id, row.recipientId))
-      .get();
-    if (!recipient) throw new Error(`User ${row.recipientId} not found.`);
-
     await knockGateway.send({
       ...event,
       idempotencyKey: row.idempotencyKey,
-      recipient,
+      recipient: { id: row.recipientId, email: row.recipientEmail },
     });
 
     db.delete(pendingNotifications)

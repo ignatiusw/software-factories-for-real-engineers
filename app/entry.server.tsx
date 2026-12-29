@@ -1,6 +1,6 @@
 // The production server loads this file as it starts. In development, the
-// plugin in vite.config.ts does. Apart from starting the timer, this is React
-// Router's default entry, as written by `react-router reveal`.
+// plugin in vite.config.ts does. Apart from the notification setup, this is
+// React Router's default entry, as written by `react-router reveal`.
 import { PassThrough } from "node:stream";
 
 import type { EntryContext, RouterContextProvider } from "react-router";
@@ -9,8 +9,11 @@ import { ServerRouter } from "react-router";
 import { isbot } from "isbot";
 import type { RenderToPipeableStreamOptions } from "react-dom/server";
 import { renderToPipeableStream } from "react-dom/server";
+import { checkKnockSetup } from "~/lib/knock-gateway.server";
 import { startNotificationTimer } from "~/lib/notification-timer.server";
 
+// Before the timer, so that a server that isn't set up doesn't start.
+checkKnockSetup(process.env);
 startNotificationTimer();
 
 export const streamTimeout = 5_000;

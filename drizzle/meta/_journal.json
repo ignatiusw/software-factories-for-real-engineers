@@ -85,6 +85,13 @@
       "when": 1798519283135,
       "tag": "0011_lovely_black_bolt",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1798526030600,
+      "tag": "0012_big_pete_wisdom",
+      "breakpoints": true
     }
   ]
 }

@@ -1,0 +1,11 @@
+<p>Hi {{ data.student_name_html }},</p>
+{% if data.decision == "approved" %}
+<p>We have approved your refund request for "{{ data.course_title_html }}". Your refund is {{ data.amount_refunded }}.</p>
+{% else %}
+<p>We have declined your refund request for "{{ data.course_title_html }}".</p>
+<p class="typed">Reason: {{ data.decline_reason_html }}</p>
+{% endif %}
+<p>{{ data.access_note }}</p>
+<p>— The Cadence team</p>
+<p><a class="button" href="{{ data.settings_url }}">View in Settings</a></p>
+<p class="footer">You're getting this because you asked for a refund. We always send these emails.</p>
