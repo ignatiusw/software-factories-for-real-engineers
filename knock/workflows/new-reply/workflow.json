@@ -1,0 +1,45 @@
+{
+  "$schema": "https://schemas.knock.app/cli/workflow.json",
+  "name": "New Reply",
+  "settings": { "override_preferences": false },
+  "steps": [
+    {
+      "ref": "in_app_feed_1",
+      "type": "channel",
+      "channel_key": "in-app-feed",
+      "template": {
+        "action_url": "{{ data.comment_url }}",
+        "markdown_body@": "in_app_feed_1/markdown_body.md"
+      }
+    },
+    {
+      "ref": "batch_1",
+      "type": "batch",
+      "settings": {
+        "batch_key": "data.thread_id",
+        "batch_order": "asc",
+        "batch_window_type": "fixed",
+        "batch_until_field_path": "vars.comment_email_wait",
+        "workflow_version_mode": "latest"
+      }
+    },
+    {
+      "ref": "email_1",
+      "type": "channel",
+      "channel_key": "resend",
+      "channel_overrides": {
+        "from_name": "Cadence",
+        "from_address": "{{ data.from_address }}",
+        "reply_to_address": "{{ data.reply_to_address }}",
+        "link_tracking": false,
+        "open_tracking": false
+      },
+      "template": {
+        "settings": { "layout_key": "cadence" },
+        "subject": "{% if total_activities > 1 %}{{ total_activities }} new replies in a thread on {{ activities[0].lesson_title }}{% else %}{{ activities[0].author_name }} replied in a thread on {{ activities[0].lesson_title }}{% endif %}",
+        "html_body@": "email_1/html_body.html",
+        "text_body@": "email_1/text_body.txt"
+      }
+    }
+  ]
+}

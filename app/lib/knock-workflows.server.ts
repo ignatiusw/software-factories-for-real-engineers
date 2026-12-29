@@ -4,6 +4,10 @@ import {
   newQuestionMessage,
 } from "~/lib/knock-workflows/new-question.server";
 import {
+  newReplyLog,
+  newReplyMessage,
+} from "~/lib/knock-workflows/new-reply.server";
+import {
   refundDecisionLog,
   refundDecisionMessage,
 } from "~/lib/knock-workflows/refund-decision.server";
@@ -64,6 +68,8 @@ export function toKnockMessage(
       return seatClaimedMessage(event.data, context);
     case NotificationType.NewQuestion:
       return newQuestionMessage(event.data, context);
+    case NotificationType.NewReply:
+      return newReplyMessage(event.data, context);
   }
 }
 
@@ -80,5 +86,7 @@ export function toLogText(event: NotificationEvent): string {
       return seatClaimedLog(event.data);
     case NotificationType.NewQuestion:
       return newQuestionLog(event.data);
+    case NotificationType.NewReply:
+      return newReplyLog(event.data);
   }
 }

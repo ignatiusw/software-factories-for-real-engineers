@@ -1,0 +1,19 @@
+{% if total_activities > 1 -%}
+There are {{ total_activities }} new replies in a thread on {{ activities[0].lesson_title }}, in {{ activities[0].course_title }}:
+{% for activity in activities %}
+{{ activity.author_name }}: "{{ activity.quote }}"
+View reply: {{ activity.comment_url }}
+{% endfor -%}
+{% if total_activities > 10 %}
+And {{ total_activities | minus: 10 }} more.
+{% endif %}
+View thread: {{ activities[0].comment_url }}
+{%- else -%}
+{{ activities[0].author_name }} replied in a thread on {{ activities[0].lesson_title }}, in {{ activities[0].course_title }}: "{{ activities[0].quote }}"
+
+View reply: {{ activities[0].comment_url }}
+{%- endif %}
+
+You're getting this because you commented in this thread. Replies to this email aren't posted to the thread.
+
+Email settings: {{ data.settings_url }}
