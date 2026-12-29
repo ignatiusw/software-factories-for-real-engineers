@@ -11,7 +11,10 @@ import {
 } from "drizzle-orm";
 import { db } from "~/db";
 import {
+  comments,
   courses,
+  lessons,
+  modules,
   NotificationType,
   pendingNotifications,
   purchases,
@@ -20,9 +23,12 @@ import {
   UserRole,
   users,
 } from "~/db/schema";
+import { commentPath } from "~/lib/comment-link";
+import { quoteComment } from "~/lib/comment-quote.server";
 import { knockGateway } from "~/lib/knock-gateway.server";
 import {
   notificationEventSchema,
+  type CommentNotificationData,
   type NotificationEvent,
 } from "~/lib/notification-events";
 import { STUCK_AFTER_MINUTES } from "~/lib/notification-limits";
@@ -206,6 +212,60 @@ export function saveSeatClaimedNotification(
       courseTitle: purchase.courseTitle,
     },
   });
+}
+
+function findCommentForNotification(commentId: number) {
+  const comment = db
+    .select({
+      body: comments.body,
+      parentId: comments.parentId,
+      authorId: users.id,
+      authorName: users.name,
+      lessonId: lessons.id,
+      lessonTitle: lessons.title,
+      courseId: courses.id,
+      courseTitle: courses.title,
+      courseSlug: courses.slug,
+      instructorId: courses.instructorId,
+    })
+    .from(comments)
+    .innerJoin(users, eq(comments.userId, users.id))
+    .innerJoin(lessons, eq(comments.lessonId, lessons.id))
+    .innerJoin(modules, eq(lessons.moduleId, modules.id))
+    .innerJoin(courses, eq(modules.courseId, courses.id))
+    .where(eq(comments.id, commentId))
+    .get();
+  if (!comment) throw new Error(`Comment ${commentId} not found.`);
+
+  const { authorId, instructorId, courseId } = comment;
+  const data: CommentNotificationData = {
+    commentId,
+    threadId: comment.parentId ?? commentId,
+    courseId,
+    authorName: comment.authorName,
+    lessonTitle: comment.lessonTitle,
+    courseTitle: comment.courseTitle,
+    quote: quoteComment(comment.body),
+    commentPath: commentPath({
+      courseSlug: comment.courseSlug,
+      lessonId: comment.lessonId,
+      commentId,
+    }),
+  };
+  return { authorId, instructorId, data };
+}
+
+/** Tells the course's instructor about a new Question, unless they asked it. */
+export function saveQuestionNotification(questionId: number) {
+  const { authorId, instructorId, data } =
+    findCommentForNotification(questionId);
+  if (authorId === instructorId) return;
+
+  saveNotification(
+    instructorId,
+    { type: NotificationType.NewQuestion, data },
+    { commentId: questionId }
+  );
 }
 
 // ─── Sending ───

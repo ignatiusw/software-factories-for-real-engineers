@@ -58,11 +58,34 @@ const seatClaimedSchema = z.object({
   }),
 });
 
+/** What a Notification about a comment carries, whichever type it is. */
+const commentDataSchema = z.object({
+  commentId: z.number().int(),
+  /** The Question's ID. For a new Question, the same as commentId. */
+  threadId: z.number().int(),
+  courseId: z.number().int(),
+  authorName: z.string(),
+  lessonTitle: z.string(),
+  courseTitle: z.string(),
+  /** Made by quoteComment. */
+  quote: z.string(),
+  /** Made by commentPath. */
+  commentPath: z.string(),
+});
+
+export type CommentNotificationData = z.infer<typeof commentDataSchema>;
+
+const newQuestionSchema = z.object({
+  type: z.literal(NotificationType.NewQuestion),
+  data: commentDataSchema,
+});
+
 export const notificationEventSchema = z.discriminatedUnion("type", [
   refundDecisionSchema,
   refundRequestSchema,
   refundReceiptSchema,
   seatClaimedSchema,
+  newQuestionSchema,
 ]);
 
 export type NotificationEvent = z.infer<typeof notificationEventSchema>;
