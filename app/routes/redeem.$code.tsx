@@ -5,6 +5,10 @@ import { z } from "zod";
 import type { Route } from "./+types/redeem.$code";
 import { getCurrentUserId } from "~/lib/session";
 import { resolveCountry } from "~/lib/country.server";
+import {
+  saveSeatClaimedNotification,
+  sendDueNotificationsInBackground,
+} from "~/lib/notifications.server";
 import { parseParams, parseFormData } from "~/lib/validation";
 import { Card, CardContent } from "~/components/ui/card";
 import { Button } from "~/components/ui/button";
@@ -38,6 +42,8 @@ type RedeemResult =
   | { ok: true; enrollment: typeof enrollments.$inferSelect }
   | { ok: false; error: string };
 
+// Call inside a transaction, so that the seat, the enrollment and the buyer's
+// notification are saved together.
 function redeemCoupon(
   code: string,
   userId: number,
@@ -98,6 +104,8 @@ function redeemCoupon(
     .values({ userId, courseId: coupon.courseId })
     .returning()
     .get();
+
+  saveSeatClaimedNotification(coupon.purchaseId, userId);
 
   return { ok: true, enrollment };
 }
@@ -182,11 +190,17 @@ export async function action({ params, request }: Route.ActionArgs) {
   }
 
   const userCountry = await resolveCountry(request);
-  const result = redeemCoupon(code, currentUserId, userCountry ?? "");
+  // "immediate" takes the write lock before the checks are read.
+  const result = db.transaction(
+    () => redeemCoupon(code, currentUserId, userCountry ?? ""),
+    { behavior: "immediate" }
+  );
 
   if (!result.ok) {
     return data({ error: result.error }, { status: 400 });
   }
+
+  sendDueNotificationsInBackground();
 
   const course = getCourseById(result.enrollment.courseId);
   if (!course) {
@@ -255,9 +269,7 @@ export default function Redeem({
             <div className="rounded-lg bg-destructive/10 p-4">
               <div className="flex items-center justify-center gap-2 text-destructive">
                 <AlertCircle className="size-5" />
-                <span className="font-medium">
-                  This coupon no longer works
-                </span>
+                <span className="font-medium">This coupon no longer works</span>
               </div>
               <p className="mt-2 text-sm text-muted-foreground">
                 The seat it was for has been refunded. Please ask the person who

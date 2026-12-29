@@ -39,4 +39,14 @@ export const NOTIFICATION_EXAMPLES: {
       },
     },
   ],
+  [NotificationType.SeatClaimed]: [
+    {
+      type: NotificationType.SeatClaimed,
+      data: {
+        teamPurchaseId: 7,
+        claimantName: HOSTILE_TEXT,
+        courseTitle: HOSTILE_TEXT,
+      },
+    },
+  ],
 };

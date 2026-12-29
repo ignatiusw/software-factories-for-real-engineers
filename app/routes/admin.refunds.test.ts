@@ -353,7 +353,7 @@ describe("notifying the student of a decision", () => {
       await act();
 
       await vi.waitFor(() => expect(gateway.sent).toHaveLength(1));
-      expect(gateway.sent[0].data.accessNote).toBe(accessNote);
+      expect(gateway.sent[0].data).toMatchObject({ accessNote });
     }
   );
 

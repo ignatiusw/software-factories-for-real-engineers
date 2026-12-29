@@ -22,8 +22,18 @@ const refundDecisionSchema = z.object({
   }),
 });
 
+const seatClaimedSchema = z.object({
+  type: z.literal(NotificationType.SeatClaimed),
+  data: z.object({
+    teamPurchaseId: z.number().int(),
+    claimantName: z.string(),
+    courseTitle: z.string(),
+  }),
+});
+
 export const notificationEventSchema = z.discriminatedUnion("type", [
   refundDecisionSchema,
+  seatClaimedSchema,
 ]);
 
 export type NotificationEvent = z.infer<typeof notificationEventSchema>;
