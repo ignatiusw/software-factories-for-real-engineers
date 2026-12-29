@@ -45,6 +45,27 @@ const ask = (userId: number, body = "Why does this work?") =>
 const discussion = async () =>
   (await loader(await lessonArgs(base.instructor.id))).comments;
 
+const deleteAs = (userId: number, commentId: number) =>
+  submit(userId, { intent: "delete-comment", commentId: String(commentId) });
+
+/** Someone new who can post on the course. */
+function addStudent(name: string) {
+  const { id } = testDb
+    .insert(schema.users)
+    .values({
+      name,
+      email: `${name.toLowerCase()}@example.com`,
+      role: schema.UserRole.Student,
+    })
+    .returning()
+    .get();
+  testDb
+    .insert(schema.enrollments)
+    .values({ userId: id, courseId: base.course.id })
+    .run();
+  return id;
+}
+
 /** Sends whatever is still waiting, as the timer would a few minutes later. */
 async function sendAgainLater() {
   vi.setSystemTime(Date.now() + 5 * 60_000);
@@ -190,24 +211,6 @@ describe("a new Question", () => {
 describe("a new Reply", () => {
   let questionId: number;
 
-  /** Someone new who can post on the course. */
-  function addStudent(name: string) {
-    const { id } = testDb
-      .insert(schema.users)
-      .values({
-        name,
-        email: `${name.toLowerCase()}@example.com`,
-        role: schema.UserRole.Student,
-      })
-      .returning()
-      .get();
-    testDb
-      .insert(schema.enrollments)
-      .values({ userId: id, courseId: base.course.id })
-      .run();
-    return id;
-  }
-
   const endEnrollment = (userId: number) =>
     testDb
       .delete(schema.enrollments)
@@ -234,9 +237,6 @@ describe("a new Reply", () => {
       params: {},
       pattern: "/instructor/questions",
     });
-
-  const deleteAs = (userId: number, commentId: number) =>
-    submit(userId, { intent: "delete-comment", commentId: String(commentId) });
 
   const replies = async () =>
     (await discussion()).find(({ id }) => id === questionId)?.replies ?? [];
@@ -421,5 +421,172 @@ describe("a new Reply", () => {
     await sendAgainLater();
 
     expect(gateway.sent).toEqual([]);
+  });
+});
+
+describe("deleting a comment", () => {
+  let omar: number;
+  let questionId: number;
+  let replyId: number;
+
+  const reply = (userId: number, parentId: number) =>
+    submit(userId, {
+      intent: "create-comment",
+      parentId: String(parentId),
+      body: "Try this.",
+    });
+
+  /** What became of everyone's bell row and waiting email about a comment. */
+  const rowsAbout = (commentId: number) =>
+    gateway.rows
+      .filter((row) => row.data.comment_id === String(commentId))
+      .map(({ recipientId, archived, emailCancelled }) => ({
+        recipientId,
+        archived,
+        emailCancelled,
+      }))
+      .sort((a, b) => a.recipientId - b.recipientId);
+
+  const row = (recipientId: number, withdrawn: boolean) => ({
+    recipientId,
+    archived: withdrawn,
+    emailCancelled: withdrawn,
+  });
+
+  /** The Reply's rows: one for the person who asked, one for the instructor. */
+  const rowsForBoth = (withdrawn: boolean) =>
+    [base.user.id, base.instructor.id]
+      .sort((a, b) => a - b)
+      .map((id) => row(id, withdrawn));
+
+  const waiting = () =>
+    testDb
+      .select()
+      .from(schema.pendingNotifications)
+      .all()
+      .map((pending) => pending.commentId);
+
+  // A Question that the instructor was told about, and Omar's Reply, which the
+  // person who asked and the instructor were told about.
+  beforeEach(async () => {
+    omar = addStudent("Omar");
+    await ask(base.user.id);
+    [{ id: questionId }] = await discussion();
+    await reply(base.instructor.id, questionId);
+    await reply(omar, questionId);
+    const [{ replies }] = await discussion();
+    replyId = replies[1].id;
+    await vi.waitFor(() => expect(waiting()).toEqual([]));
+  });
+
+  it.each([
+    { who: "its author", userId: () => omar },
+    { who: "the instructor", userId: () => base.instructor.id },
+    { who: "an admin", userId: () => adminId },
+  ])(
+    "withdraws it from everyone notified when $who deletes it",
+    async ({ userId }) => {
+      expect(await deleteAs(userId(), replyId)).toEqual({ ok: true });
+
+      await vi.waitFor(() =>
+        expect(rowsAbout(replyId)).toEqual(rowsForBoth(true))
+      );
+      expect(rowsAbout(questionId)).toEqual([row(base.instructor.id, false)]);
+      expect(console.error).not.toHaveBeenCalled();
+    }
+  );
+
+  it("leaves a deleted Question's Replies alone", async () => {
+    await deleteAs(base.user.id, questionId);
+
+    await vi.waitFor(() =>
+      expect(rowsAbout(questionId)).toEqual([row(base.instructor.id, true)])
+    );
+    expect(rowsAbout(replyId)).toEqual(rowsForBoth(false));
+  });
+
+  it("skips what is still waiting to be retried, and deletes it", async () => {
+    gateway.behavior = "fail";
+    await ask(base.user.id, "Deleted");
+    await ask(base.user.id, "Kept");
+    await vi.waitFor(() => expect(console.error).toHaveBeenCalledTimes(2));
+    const [deleted, kept] = waiting();
+    if (!deleted) throw new Error("The first Question isn't waiting.");
+    gateway.behavior = "accept";
+    gateway.sent.length = 0;
+
+    await deleteAs(base.user.id, deleted);
+    await sendAgainLater();
+
+    expect(gateway.sent).toMatchObject([{ data: { commentId: kept } }]);
+    expect(waiting()).toEqual([]);
+  });
+
+  it("archives the rows even if the emails can't be cancelled", async () => {
+    gateway.cancelBehavior = "fail";
+
+    expect(await deleteAs(omar, replyId)).toEqual({ ok: true });
+
+    await vi.waitFor(() =>
+      expect(console.error).toHaveBeenCalledExactlyOnceWith(
+        expect.stringContaining(`comment ${replyId}`),
+        expect.any(AggregateError)
+      )
+    );
+    expect(rowsAbout(replyId)).toMatchObject([
+      { archived: true, emailCancelled: false },
+      { archived: true, emailCancelled: false },
+    ]);
+  });
+
+  it("cancels the emails even if the rows can't be archived, and tries once", async () => {
+    gateway.rowBehavior = "fail";
+
+    expect(await deleteAs(omar, replyId)).toEqual({ ok: true });
+
+    await vi.waitFor(() => expect(console.error).toHaveBeenCalledOnce());
+    const [{ replies }] = await discussion();
+    expect(replies.map(({ id }) => id)).not.toContain(replyId);
+
+    gateway.rowBehavior = "accept";
+    await sendAgainLater();
+    await deleteAs(omar, replyId);
+    await sendAgainLater();
+    expect(rowsAbout(replyId)).toMatchObject([
+      { archived: false, emailCancelled: true },
+      { archived: false, emailCancelled: true },
+    ]);
+  });
+
+  it("doesn't wait for Knock", async () => {
+    gateway.rowBehavior = "hang";
+    gateway.cancelBehavior = "hang";
+
+    expect(await deleteAs(omar, replyId)).toEqual({ ok: true });
+
+    const [{ replies }] = await discussion();
+    expect(replies.map(({ id }) => id)).not.toContain(replyId);
+  });
+
+  it("changes no rows when the search finds none", async () => {
+    gateway.rows.length = 0;
+
+    expect(await deleteAs(omar, replyId)).toEqual({ ok: true });
+    await sendAgainLater();
+
+    // One search for each workflow about comments, and nothing after it.
+    expect(gateway.rowCalls).toBe(2);
+    expect(console.error).not.toHaveBeenCalled();
+  });
+
+  it("withdraws nothing when the person may not delete it", async () => {
+    expect(await deleteAs(base.user.id, replyId)).toMatchObject({ ok: false });
+    await sendAgainLater();
+
+    expect(gateway.rowCalls).toBe(0);
+    expect(rowsAbout(replyId)).toMatchObject([
+      { archived: false, emailCancelled: false },
+      { archived: false, emailCancelled: false },
+    ]);
   });
 });

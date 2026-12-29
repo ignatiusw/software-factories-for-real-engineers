@@ -139,6 +139,8 @@ export function fakeKnock() {
         workflows: knock.choices.get(userId),
       });
     }
+    if (pathname.endsWith("/cancel"))
+      return new Response(null, { status: 204 });
     return Response.json({ workflow_run_id: "run_1" });
   });
 
