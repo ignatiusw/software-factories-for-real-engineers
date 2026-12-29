@@ -5,6 +5,17 @@ import type { NotificationEvent } from "~/lib/notification-events";
 export const HOSTILE_TEXT =
   "A & <b>B</b> <img src=x onerror=alert(1)> **C** [x](https://evil.test) www.evil.test";
 
+const comment = {
+  commentId: 31,
+  threadId: 31,
+  courseId: 4,
+  authorName: HOSTILE_TEXT,
+  lessonTitle: HOSTILE_TEXT,
+  courseTitle: HOSTILE_TEXT,
+  quote: HOSTILE_TEXT,
+  commentPath: "/courses/node/lessons/12?comment=31#comment-31",
+};
+
 /**
  * Events of each type, for checking the workflow files against. Include one
  * for each way the wording can go. Text that people type should be
@@ -84,5 +95,8 @@ export const NOTIFICATION_EXAMPLES: {
         courseTitle: HOSTILE_TEXT,
       },
     },
+  ],
+  [NotificationType.NewQuestion]: [
+    { type: NotificationType.NewQuestion, data: comment },
   ],
 };

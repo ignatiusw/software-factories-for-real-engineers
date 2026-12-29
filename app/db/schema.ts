@@ -43,6 +43,7 @@ export enum NotificationType {
   // Not a Notification (see GLOSSARY.md), but saved and sent the same way.
   RefundReceipt = "refund_receipt",
   SeatClaimed = "seat_claimed",
+  NewQuestion = "new_question",
 }
 
 export enum TeamMemberRole {

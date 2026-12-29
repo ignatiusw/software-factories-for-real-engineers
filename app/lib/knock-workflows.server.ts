@@ -1,5 +1,9 @@
 import { NotificationType } from "~/db/schema";
 import {
+  newQuestionLog,
+  newQuestionMessage,
+} from "~/lib/knock-workflows/new-question.server";
+import {
   refundDecisionLog,
   refundDecisionMessage,
 } from "~/lib/knock-workflows/refund-decision.server";
@@ -34,11 +38,15 @@ export type KnockMessage = {
   workflow: string;
   /**
    * What the templates use, and all of it can be read in the recipient's
-   * browser. Flat, because Knock drops anything nested from a grouped email.
+   * browser. Flat, because Knock drops anything nested from a grouped email. It
+   * also cuts text there to 256 characters, but only in `data`, so an email that
+   * can be grouped should read people's text from `activities`.
    * Text that people type also needs an `_html` copy, made by toSafeHtml, for
    * HTML and bell rows.
    */
   data: Record<string, string | number | boolean>;
+  /** Lets a waiting email be cancelled. */
+  cancellationKey?: string;
 };
 
 export function toKnockMessage(
@@ -54,6 +62,8 @@ export function toKnockMessage(
       return refundReceiptMessage(event.data, context);
     case NotificationType.SeatClaimed:
       return seatClaimedMessage(event.data, context);
+    case NotificationType.NewQuestion:
+      return newQuestionMessage(event.data, context);
   }
 }
 
@@ -68,5 +78,7 @@ export function toLogText(event: NotificationEvent): string {
       return refundReceiptLog(event.data);
     case NotificationType.SeatClaimed:
       return seatClaimedLog(event.data);
+    case NotificationType.NewQuestion:
+      return newQuestionLog(event.data);
   }
 }
