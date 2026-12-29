@@ -19,6 +19,9 @@ export function createTestKnockGateway() {
       if (gateway.behavior === "fail") throw new Error("Knock is down");
       if (gateway.behavior === "hang") await new Promise<never>(() => {});
     },
+    async getFeedAccess() {
+      return null;
+    },
   } satisfies KnockGateway & Record<string, unknown>;
 
   return gateway;

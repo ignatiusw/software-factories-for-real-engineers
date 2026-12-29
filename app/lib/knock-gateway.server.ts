@@ -1,4 +1,4 @@
-import Knock from "@knocklabs/node";
+import Knock, { signUserToken } from "@knocklabs/node";
 import { readKnockPrefix } from "~/lib/knock-prefix.server";
 import { toKnockMessage, toLogText } from "~/lib/knock-workflows.server";
 import type { NotificationEvent } from "~/lib/notification-events";
@@ -12,11 +12,22 @@ import {
 // stand-in in ~/test/knock-gateway.
 
 const TIMEOUT_MS = 10_000;
+const FEED_TOKEN_SECONDS = 60 * 60;
 
 export type OutgoingNotification = NotificationEvent & {
   /** The same on every try, so Knock can ignore repeats. */
   idempotencyKey: string;
   recipient: { id: number; email: string };
+};
+
+/** What the bell needs to show one person's feed. All of it is sent to them. */
+export type FeedAccess = {
+  /** Their ID in Knock, with this database's prefix. */
+  knockUserId: string;
+  /** Lets them read that feed, and no other, for an hour. */
+  token: string;
+  publicKey: string;
+  feedChannelId: string;
 };
 
 export interface KnockGateway {
@@ -26,6 +37,11 @@ export interface KnockGateway {
    * isn't tried again.
    */
   send(notification: OutgoingNotification): Promise<void>;
+  /**
+   * Null when there are no Knock keys. Signs the token here, without calling
+   * Knock, so only ask for the person who is signed in.
+   */
+  getFeedAccess(userId: number): Promise<FeedAccess | null>;
 }
 
 /** Used when there are no Knock keys. Logging a notification accepts it. */
@@ -34,6 +50,9 @@ const logGateway: KnockGateway = {
     console.log(
       `[notification] type=${notification.type} to=${notification.recipient.email} ${toLogText(notification)}`
     );
+  },
+  async getFeedAccess() {
+    return null;
   },
 };
 
@@ -89,6 +108,19 @@ function createRealGateway(settings: NotificationSettings): KnockGateway {
           { idempotencyKey, signal }
         )
       );
+    },
+
+    async getFeedAccess(userId) {
+      const knockUserId = `${readKnockPrefix(settings)}${userId}`;
+      return {
+        knockUserId,
+        token: await signUserToken(knockUserId, {
+          signingKey: settings.knock.signingKey,
+          expiresInSeconds: FEED_TOKEN_SECONDS,
+        }),
+        publicKey: settings.knock.publicKey,
+        feedChannelId: settings.knock.feedChannelId,
+      };
     },
   };
 }

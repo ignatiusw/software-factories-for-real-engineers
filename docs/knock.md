@@ -21,7 +21,7 @@ Set these in `.env` in development, and in the server's environment in productio
 
 | Knock keys (the first four) | What happens |
 | --- | --- |
-| None | The app works, and Notifications go to the server log |
+| None | The app works, Notifications go to the server log, and the bell says it isn't set up |
 | Any | Every setting is needed except the last two. If one is missing, the app doesn't start and says which |
 | Production | The same, but having no Knock keys isn't allowed either |
 
@@ -36,6 +36,8 @@ The app also refuses to use a seeded database in production. To try a production
 npm run build
 NODE_ENV=development node --env-file=.env node_modules/.bin/react-router-serve ./build/server/index.js
 ```
+
+The bell gets a new token shortly before its hour is up, but not under `npm run dev`, where React's Strict Mode stops Knock's timer. Use a production build to check that.
 
 ## Workflows and the email layout
 
