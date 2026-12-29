@@ -27,3 +27,8 @@ export const notificationEventSchema = z.discriminatedUnion("type", [
 ]);
 
 export type NotificationEvent = z.infer<typeof notificationEventSchema>;
+
+export type NotificationEventData<Type extends NotificationType> = Extract<
+  NotificationEvent,
+  { type: Type }
+>["data"];

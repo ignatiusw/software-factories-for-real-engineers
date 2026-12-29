@@ -432,7 +432,7 @@ describe("notifying the student of a decision", () => {
     await vi.waitFor(() => expect(console.log).toHaveBeenCalledOnce());
     expect(vi.mocked(console.log).mock.lastCall?.[0]).toBe(
       [
-        "[notification] type=refund_decision to=test@example.com subject=Refund request approved — Test Course",
+        "[notification] type=refund_decision to=test@example.com subject=Your refund request for Test Course was approved",
         "Hi Test User,",
         "",
         'We have approved your refund request for "Test Course". Your refund is $50.00.',

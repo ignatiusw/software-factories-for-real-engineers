@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>Cadence</title>
+    <style>
+      /* For the email bodies: .button is the one main link, .footer says why
+         they got it, and .typed keeps the line breaks in what someone wrote. */
+      a {
+        color: #000000;
+      }
+      p {
+        margin: 0 0 16px;
+      }
+      a.button {
+        display: inline-block;
+        margin: 8px 0;
+        padding: 12px 20px;
+        border-radius: 6px;
+        background: #000000;
+        color: #ffffff;
+        font-weight: 600;
+        text-decoration: none;
+      }
+      .typed {
+        white-space: pre-line;
+      }
+      .footer {
+        margin-top: 32px;
+        padding-top: 16px;
+        border-top: 1px solid #dddddd;
+        color: #555555;
+        font-size: 13px;
+      }
+    </style>
+  </head>
+  <body style="margin: 0; background: #ffffff; color: #000000">
+    <div
+      style="
+        max-width: 560px;
+        margin: 0 auto;
+        padding: 32px 20px;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica,
+          Arial, sans-serif;
+        font-size: 16px;
+        line-height: 1.5;
+      "
+    >
+      <p style="margin: 0 0 24px; font-size: 20px; font-weight: 700">Cadence</p>
+      {{ content }}
+    </div>
+  </body>
+</html>

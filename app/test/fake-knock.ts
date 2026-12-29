@@ -1,0 +1,84 @@
+import { vi } from "vitest";
+import { z } from "zod";
+import * as schema from "~/db/schema";
+import type { createTestDb } from "~/test/setup";
+
+/** Every setting, as it would be on a developer's machine. */
+export const ALL_SETTINGS = {
+  NODE_ENV: "development",
+  KNOCK_API_KEY: "sk_test_fake",
+  KNOCK_PUBLIC_API_KEY: "pk_test_fake",
+  KNOCK_FEED_CHANNEL_ID: "11111111-1111-4111-8111-111111111111",
+  KNOCK_SIGNING_KEY: "-----BEGIN PRIVATE KEY-----\nfake",
+  EMAIL_FROM_ADDRESS: "notifications@mail.cadence.test",
+  EMAIL_REPLY_TO: "support@cadence.test",
+  APP_URL: "https://cadence.test",
+  TURN_OFF_LINK_SECRET: "0123456789abcdef0123456789abcdef",
+};
+
+export const TEST_PREFIX = "a1b2c3d4-";
+
+/** Gives the test database a prefix, as the seed script does. */
+export function seedKnockPrefix(testDb: ReturnType<typeof createTestDb>) {
+  testDb.insert(schema.knockPrefix).values({ prefix: TEST_PREFIX }).run();
+}
+
+const triggerSchema = z.object({
+  recipients: z.array(z.object({ id: z.string(), email: z.string() })),
+  data: z.record(z.unknown()),
+});
+
+/**
+ * Stands in for Knock's API, for tests of the real gateway. Replaces `fetch`,
+ * so nothing leaves the machine. Undo it with `vi.unstubAllGlobals()`.
+ */
+export function fakeKnock() {
+  const requests: { url: string; headers: Headers; body: unknown }[] = [];
+
+  const knock = {
+    requests,
+    behavior: "accept" as "accept" | "fail" | "stall",
+    /** What the only request triggered. */
+    get trigger() {
+      if (requests.length !== 1) {
+        throw new Error(`Expected 1 request, got ${requests.length}`);
+      }
+      const [{ url, headers, body }] = requests;
+      const workflow = /\/v1\/workflows\/([^/]+)\/trigger$/.exec(url)?.[1];
+      if (!workflow) throw new Error(`Not a trigger: ${url}`);
+      return { workflow, headers, body, ...triggerSchema.parse(body) };
+    },
+  };
+
+  vi.stubGlobal("fetch", async (input: string | URL, init: RequestInit) => {
+    requests.push({
+      url: String(input),
+      headers: new Headers(init.headers),
+      body: JSON.parse(String(init.body)),
+    });
+
+    if (knock.behavior === "fail") {
+      return Response.json(
+        { code: "internal", message: "Knock is down", status: 500 },
+        { status: 500 }
+      );
+    }
+    if (knock.behavior === "stall") {
+      // The headers arrive and the body never does. Like the real `fetch`,
+      // reading it fails once the request is aborted.
+      const body = new ReadableStream({
+        start(controller) {
+          init.signal?.addEventListener("abort", () =>
+            controller.error(new DOMException("Aborted", "AbortError"))
+          );
+        },
+      });
+      return new Response(body, {
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return Response.json({ workflow_run_id: "run_1" });
+  });
+
+  return knock;
+}

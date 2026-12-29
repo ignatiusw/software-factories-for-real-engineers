@@ -18,10 +18,13 @@
     "db:generate": "drizzle-kit generate",
     "db:seed": "tsx scripts/seed.ts",
     "db:migrate": "drizzle-kit migrate",
+    "knock:push": "tsx --env-file=.env scripts/knock.ts push",
+    "knock:promote": "tsx --env-file=.env scripts/knock.ts promote",
     "loc": "git ls-files | grep -vE '(lock|.db|_snapshot.json)' | xargs wc -l"
   },
   "dependencies": {
     "@hello-pangea/dnd": "^18.0.1",
+    "@knocklabs/node": "^1.46.0",
     "@monaco-editor/react": "^4.7.0",
     "@react-router/node": "8.3.0",
     "@react-router/serve": "8.3.0",
@@ -56,6 +59,7 @@
     "@types/youtube": "^0.1.2",
     "ai-hero-cli": "0.13.0",
     "drizzle-kit": "^0.31.4",
+    "liquidjs": "^10.31.2",
     "prettier": "^3.8.1",
     "shadcn": "^3.8.4",
     "tailwindcss": "^4.1.13",

@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import Database from "better-sqlite3";
 import { and, eq, gte, isNotNull, isNull, sql, type SQL } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/better-sqlite3";
@@ -66,6 +67,7 @@ async function seed() {
   // Drop and recreate tables for a clean seed. pending_notifications is left
   // empty on purpose: the app would send whatever is in it.
   sqlite.exec(`
+    DROP TABLE IF EXISTS knock_prefix;
     DROP TABLE IF EXISTS pending_notifications;
     DROP TABLE IF EXISTS comments;
     DROP TABLE IF EXISTS course_ratings;
@@ -94,6 +96,12 @@ async function seed() {
   migrate(db, { migrationsFolder });
 
   console.log("Tables created.");
+
+  // New on every seed. The IDs below start again from 1, and mustn't pick up
+  // what Knock holds for the people who had them before.
+  db.insert(schema.knockPrefix)
+    .values({ prefix: `${randomBytes(4).toString("hex")}-` })
+    .run();
 
   // Every count this script reports is read back out of the database. A written
   // -down count is a count that goes stale the first time the data around it

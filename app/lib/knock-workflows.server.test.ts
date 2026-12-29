@@ -1,0 +1,105 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NotificationType } from "~/db/schema";
+import { seedKnockPrefix } from "~/test/fake-knock";
+import {
+  readWorkflow,
+  renderWorkflow,
+  sendToKnock,
+  workflowKeys,
+} from "~/test/knock-files";
+import { NOTIFICATION_EXAMPLES } from "~/test/notification-examples";
+import { createTestDb } from "~/test/setup";
+
+// Checks that every type fits its files in knock/workflows. Add examples of a
+// new type to ~/test/notification-examples, and test its wording in a file of
+// its own, next to its code in ./knock-workflows.
+
+let testDb: ReturnType<typeof createTestDb>;
+
+vi.mock("~/db", () => ({
+  get db() {
+    return testDb;
+  },
+}));
+
+beforeEach(() => {
+  testDb = createTestDb();
+  seedKnockPrefix(testDb);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+it("has a workflow in knock/ for each type, and no others", async () => {
+  const sent = await Promise.all(
+    Object.values(NotificationType).map(
+      async (type) =>
+        (await sendToKnock(NOTIFICATION_EXAMPLES[type][0])).workflow
+    )
+  );
+
+  expect(workflowKeys()).toEqual(sent.sort());
+});
+
+const cases = Object.values(NOTIFICATION_EXAMPLES).flatMap((examples) =>
+  examples.map((event, index) => ({ type: event.type, index, event }))
+);
+
+describe.each(cases)("$type, example $index", ({ event }) => {
+  it("is sent as flat text, numbers and booleans", async () => {
+    const { data } = await sendToKnock(event);
+
+    for (const value of Object.values(data)) {
+      expect(["string", "number", "boolean"]).toContain(typeof value);
+    }
+  });
+
+  it("has everything its workflow uses", async () => {
+    const { workflow, data } = await sendToKnock(event);
+
+    // Throws if a template uses something that wasn't sent.
+    renderWorkflow(workflow, [data]);
+    renderWorkflow(workflow, [data, data]);
+
+    for (const { settings } of readWorkflow(workflow).steps) {
+      const batchKey = settings?.batch_key;
+      if (typeof batchKey === "string") {
+        expect(data).toHaveProperty(batchKey.replace(/^data\./, ""));
+      }
+    }
+  });
+
+  it.each([{ knockEscapes: false }, { knockEscapes: true }])(
+    "shows what people type as plain text: $knockEscapes",
+    async ({ knockEscapes }) => {
+      const { workflow, data } = await sendToKnock(event);
+
+      for (const events of [[data], [data, data]]) {
+        for (const step of renderWorkflow(workflow, events, { knockEscapes })) {
+          const html = `${step.html ?? ""}${step.row ?? ""}`;
+          expect(html).not.toMatch(/<img|<b>|<strong>C|href="[^"]*evil/);
+        }
+      }
+    }
+  );
+
+  it("sends its email from Cadence, with a plain-text version", async () => {
+    const { workflow, data } = await sendToKnock(event);
+
+    const emails = renderWorkflow(workflow, [data]).filter(
+      (step) => step.subject !== undefined
+    );
+    for (const email of emails) {
+      expect(email.overrides).toMatchObject({
+        from_name: "Cadence",
+        from_address: "notifications@mail.cadence.test",
+        reply_to_address: "support@cadence.test",
+        link_tracking: false,
+        open_tracking: false,
+      });
+      expect(email.html).toMatch(/^<!doctype html>/i);
+      expect(email.text).toMatch(/^Cadence\n/);
+    }
+  });
+});

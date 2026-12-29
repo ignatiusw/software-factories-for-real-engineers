@@ -1,9 +1,17 @@
-import { NotificationType, RefundStatus } from "~/db/schema";
+import Knock from "@knocklabs/node";
+import { readKnockPrefix } from "~/lib/knock-prefix.server";
+import { toKnockMessage, toLogText } from "~/lib/knock-workflows.server";
 import type { NotificationEvent } from "~/lib/notification-events";
+import {
+  readNotificationSettings,
+  type NotificationSettings,
+} from "~/lib/notification-settings.server";
 
 // ─── Knock gateway ───
 // The only server code that talks to Knock. Tests swap `knockGateway` for the
 // stand-in in ~/test/knock-gateway.
+
+const TIMEOUT_MS = 10_000;
 
 export type OutgoingNotification = NotificationEvent & {
   /** The same on every try, so Knock can ignore repeats. */
@@ -20,37 +28,83 @@ export interface KnockGateway {
   send(notification: OutgoingNotification): Promise<void>;
 }
 
-function renderEmail(event: NotificationEvent) {
-  switch (event.type) {
-    case NotificationType.RefundDecision: {
-      const { data } = event;
-      return {
-        subject: `Refund request ${data.decision} — ${data.courseTitle}`,
-        body: [
-          `Hi ${data.studentName},`,
-          "",
-          data.decision === RefundStatus.Approved
-            ? `We have approved your refund request for "${data.courseTitle}". Your refund is ${data.amountRefunded}.`
-            : `We have declined your refund request for "${data.courseTitle}".`,
-          ...(data.declineReason ? ["", `Reason: ${data.declineReason}`] : []),
-          "",
-          data.accessNote,
-          "",
-          "— The Cadence team",
-        ].join("\n"),
-      };
-    }
-  }
-}
-
 /** Used when there are no Knock keys. Logging a notification accepts it. */
 const logGateway: KnockGateway = {
   async send(notification) {
-    const { subject, body } = renderEmail(notification);
     console.log(
-      `[notification] type=${notification.type} to=${notification.recipient.email} subject=${subject}\n${body}`
+      `[notification] type=${notification.type} to=${notification.recipient.email} ${toLogText(notification)}`
     );
   },
 };
 
-export const knockGateway: KnockGateway = logGateway;
+/**
+ * Runs one call to Knock with a limit on the whole of it. The SDK's own timeout
+ * stops counting when the answer starts to arrive, so it can still hang.
+ */
+async function withTimeLimit<Result>(
+  call: (signal: AbortSignal) => Promise<Result>
+) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  try {
+    return await call(controller.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function createRealGateway(settings: NotificationSettings): KnockGateway {
+  const knock = new Knock({
+    apiKey: settings.knock.secretKey,
+    timeout: TIMEOUT_MS,
+    // We save each notification and retry it ourselves.
+    maxRetries: 0,
+  });
+
+  return {
+    async send({ idempotencyKey, recipient, ...event }) {
+      const prefix = readKnockPrefix(settings);
+      const idFor = (id: number) => `${prefix}${id}`;
+      const { workflow, data } = toKnockMessage(event, {
+        idFor,
+        urlFor: (path) => new URL(path, settings.appUrl).href,
+      });
+
+      await withTimeLimit((signal) =>
+        knock.workflows.trigger(
+          workflow,
+          {
+            recipients: [
+              {
+                id: idFor(recipient.id),
+                email: settings.sendAllEmailTo ?? recipient.email,
+              },
+            ],
+            data: {
+              ...data,
+              from_address: settings.fromAddress,
+              reply_to_address: settings.replyToAddress,
+            },
+          },
+          { idempotencyKey, signal }
+        )
+      );
+    },
+  };
+}
+
+type Environment = Parameters<typeof readNotificationSettings>[0];
+
+/** Throws if the settings are incomplete. */
+export function createKnockGateway(env: Environment): KnockGateway {
+  const settings = readNotificationSettings(env);
+  return settings ? createRealGateway(settings) : logGateway;
+}
+
+/** Call as the server starts. Throws if it couldn't send notifications. */
+export function checkKnockSetup(env: Environment) {
+  const settings = readNotificationSettings(env);
+  if (settings) readKnockPrefix(settings);
+}
+
+export const knockGateway = createKnockGateway(process.env);

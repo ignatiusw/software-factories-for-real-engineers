@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { eq } from "drizzle-orm";
 import * as schema from "~/db/schema";
 import { createTestKnockGateway } from "~/test/knock-gateway";
 import { createTestDb, seedBaseData } from "~/test/setup";
@@ -99,6 +100,12 @@ describe("retrying a notification that Knock doesn't accept", () => {
   it("sends exactly the same thing every time", async () => {
     gateway.behavior = "fail";
 
+    await sendDueNotifications();
+    testDb
+      .update(schema.users)
+      .set({ name: "New", email: "new@example.com" })
+      .where(eq(schema.users.id, gateway.sent[0].recipient.id))
+      .run();
     await recordTries();
 
     // The idempotency key included, so Knock can ignore a repeat.

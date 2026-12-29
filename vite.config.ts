@@ -2,6 +2,22 @@ import { reactRouter } from "@react-router/dev/vite";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig, isRunnableDevEnvironment, type Plugin } from "vite";
 import tsconfigPaths from "vite-tsconfig-paths";
+import { readNotificationSettings } from "./app/lib/notification-settings.server";
+
+/**
+ * Stops the dev server from starting with incomplete notification settings, as
+ * the server entry does in production. In development, an error in the entry is
+ * only logged. React Router has loaded .env by the time this runs.
+ */
+function checkNotificationSettings(): Plugin {
+  return {
+    name: "check-notification-settings",
+    apply: "serve",
+    configureServer() {
+      readNotificationSettings(process.env);
+    },
+  };
+}
 
 /**
  * Loads the server entry as soon as the dev server is listening, as production
@@ -32,6 +48,7 @@ export default defineConfig({
     tailwindcss(),
     reactRouter(),
     tsconfigPaths(),
+    checkNotificationSettings(),
     loadServerEntryAtStartup(),
   ],
 });

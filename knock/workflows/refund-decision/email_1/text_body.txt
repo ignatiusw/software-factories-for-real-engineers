@@ -1,0 +1,17 @@
+Hi {{ data.student_name }},
+
+{% if data.decision == "approved" -%}
+We have approved your refund request for "{{ data.course_title }}". Your refund is {{ data.amount_refunded }}.
+{%- else -%}
+We have declined your refund request for "{{ data.course_title }}".
+
+Reason: {{ data.decline_reason }}
+{%- endif %}
+
+{{ data.access_note }}
+
+— The Cadence team
+
+View in Settings: {{ data.settings_url }}
+
+You're getting this because you asked for a refund. We always send these emails.

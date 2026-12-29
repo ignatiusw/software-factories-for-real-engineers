@@ -388,6 +388,9 @@ export const pendingNotifications = sqliteTable(
     recipientId: integer("recipient_id")
       .notNull()
       .references(() => users.id),
+    // As it was when the event happened. Knock refuses a retry that differs
+    // from the first try, so a later change of address can't be picked up.
+    recipientEmail: text("recipient_email").notNull(),
     // What the wording needs, as it was when the event happened. The shape
     // depends on the type: see notificationEventSchema.
     data: text("data", { mode: "json" }).notNull(),
@@ -411,3 +414,10 @@ export const pendingNotifications = sqliteTable(
   },
   (table) => [index("pending_notifications_next_due_idx").on(table.nextDueAt)]
 );
+
+// Goes in front of every ID sent to Knock, so that local databases sharing
+// Knock's Development environment stay apart. The seed script adds the only
+// row. Production's table is empty: its IDs have no prefix.
+export const knockPrefix = sqliteTable("knock_prefix", {
+  prefix: text("prefix").primaryKey(),
+});
