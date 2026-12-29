@@ -12,7 +12,11 @@ export type OutgoingNotification = NotificationEvent & {
 };
 
 export interface KnockGateway {
-  /** Resolves once the notification is accepted, and rejects if it isn't. */
+  /**
+   * Resolves once the notification is accepted, and rejects if it isn't. Must
+   * do one or the other in reasonable time: until it does, the notification
+   * isn't tried again.
+   */
   send(notification: OutgoingNotification): Promise<void>;
 }
 
