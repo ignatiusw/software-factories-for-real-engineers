@@ -356,11 +356,17 @@ it("prints both emails to the server log without Knock keys", async () => {
 
   await requestRefund({ purchaseId: String(own.id), reason: REASON });
 
-  expect(vi.mocked(console.log).mock.calls).toEqual([
+  const logged = vi
+    .mocked(console.log)
+    .mock.calls.map(([text]) => [
+      String(text).replace(/\/turn-off-emails\/\S+/, "<link>"),
+    ]);
+  expect(logged).toEqual([
     [
       [
         "[notification] type=refund_request to=grace@example.com subject=New refund request from Test User for Test Course",
         "Test User has asked for a refund for Test Course. The most that can be refunded is $79.00.",
+        "Turn off these emails: <link>",
       ].join("\n"),
     ],
     [

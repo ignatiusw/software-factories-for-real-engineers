@@ -109,43 +109,44 @@ describe.each(cases)("$type, example $index", ({ event }) => {
 
   const label = TURN_OFF_LABELS[event.type];
 
-  it.runIf(label)("has a link that turns off this email", async () => {
-    const { workflow, data } = await sendToKnock(event);
-    const url = String(data.turn_off_url);
+  if (label)
+    it("has a link that turns off this email", async () => {
+      const { workflow, data } = await sendToKnock(event);
+      const url = String(data.turn_off_url);
 
-    // It names the recipient, not whoever caused the event.
-    const token = url.replace("https://cadence.test/turn-off-emails/", "");
-    expect(createTurnOffLinks(settings).read(token)).toEqual({
-      userId: 1,
-      type: event.type,
-    });
-    // Knock may cut anything over 256 characters. This leaves room for a long
-    // web address and a big user ID.
-    expect(url.length).toBeLessThan(120);
-
-    for (const events of [[data], [data, data]]) {
-      const email = renderWorkflow(workflow, events).at(-1);
-      expect(email?.html).toContain(`<a href="${url}">${label}</a>`);
-      expect(email?.text).toContain(`${label}: ${url}\n`);
-      // https://www.rfc-editor.org/rfc/rfc8058#section-8.1
-      expect(JSON.parse(String(email?.overrides.json_overrides))).toEqual({
-        headers: {
-          "List-Unsubscribe": `<${url}>`,
-          "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
-        },
+      // It names the recipient, not whoever caused the event.
+      const token = url.replace("https://cadence.test/turn-off-emails/", "");
+      expect(createTurnOffLinks(settings).read(token)).toEqual({
+        userId: 1,
+        type: event.type,
       });
-    }
-  });
+      // Knock may cut anything over 256 characters. This leaves room for a long
+      // web address and a big user ID.
+      expect(url.length).toBeLessThan(120);
 
-  it.runIf(!label)("has no link or button to turn it off", async () => {
-    const { workflow, data } = await sendToKnock(event);
+      for (const events of [[data], [data, data]]) {
+        const email = renderWorkflow(workflow, events).at(-1);
+        expect(email?.html).toContain(`<a href="${url}">${label}</a>`);
+        expect(email?.text).toContain(`${label}: ${url}\n`);
+        // https://www.rfc-editor.org/rfc/rfc8058#section-8.1
+        expect(JSON.parse(String(email?.overrides.json_overrides))).toEqual({
+          headers: {
+            "List-Unsubscribe": `<${url}>`,
+            "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+          },
+        });
+      }
+    });
+  else
+    it("has no link or button to turn it off", async () => {
+      const { workflow, data } = await sendToKnock(event);
 
-    expect(JSON.stringify(data)).not.toContain("turn-off-emails");
-    for (const step of renderWorkflow(workflow, [data])) {
-      expect(step.overrides).not.toHaveProperty("json_overrides");
-      expect(`${step.html}${step.text}`).not.toMatch(/turn off/i);
-    }
-  });
+      expect(JSON.stringify(data)).not.toContain("turn-off-emails");
+      for (const step of renderWorkflow(workflow, [data])) {
+        expect(step.overrides).not.toHaveProperty("json_overrides");
+        expect(`${step.html}${step.text}`).not.toMatch(/turn off/i);
+      }
+    });
 
   it("sends its email from Cadence, with a plain-text version", async () => {
     const { workflow, data } = await sendToKnock(event);
