@@ -4,6 +4,7 @@ import {
   isRouteErrorResponse,
   Link,
   useFetcher,
+  useSearchParams,
   type ShouldRevalidateFunctionArgs,
 } from "react-router";
 import { toast } from "sonner";
@@ -19,6 +20,7 @@ import {
   approveRefundRequest,
   buildRefundDecisionEmail,
   declineRefundRequest,
+  findRefundDecision,
   listPendingRefundRequests,
 } from "~/lib/refunds.server";
 import { Button } from "~/components/ui/button";
@@ -27,7 +29,8 @@ import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Textarea } from "~/components/ui/textarea";
-import { formatDuration, formatPrice } from "~/lib/utils";
+import { parseLinkedRefundId, withoutLinkedRefundId } from "~/lib/refund-links";
+import { cn, formatDuration, formatPrice } from "~/lib/utils";
 
 const decisionSchema = z.discriminatedUnion("intent", [
   z.object({
@@ -80,11 +83,34 @@ export function meta() {
   ];
 }
 
-export async function loader({ request }: Route.LoaderArgs) {
+/** What to show for a link to one request, or null if it doesn't exist. */
+function describeLinkedRequest(
+  refundId: number,
+  adminId: number,
+  pending: { id: number }[]
+) {
+  if (pending.some((row) => row.id === refundId)) {
+    return { status: "pending" as const, id: refundId };
+  }
+
+  const decision = findRefundDecision(refundId);
+  if (!decision) return null;
+
+  const { adminId: deciderId, ...shown } = decision;
+  return { ...shown, isOwnDecision: deciderId === adminId };
+}
+
+export async function loader({ request, url }: Route.LoaderArgs) {
   const adminId = await requireAdminId(request);
+  const pending = listPendingRefundRequests();
+  const linkedId = parseLinkedRefundId(url.searchParams);
 
   return {
-    requests: listPendingRefundRequests().map((row) => ({
+    linkedRequest:
+      linkedId === null
+        ? null
+        : describeLinkedRequest(linkedId, adminId, pending),
+    requests: pending.map((row) => ({
       id: row.id,
       reason: row.reason,
       requestedAt: row.requestedAt,
@@ -151,6 +177,10 @@ export function shouldRevalidate({
 }
 
 type RefundRequest = Route.ComponentProps["loaderData"]["requests"][number];
+type LinkedRequest = NonNullable<
+  Route.ComponentProps["loaderData"]["linkedRequest"]
+>;
+type DecidedRequest = Exclude<LinkedRequest, { status: "pending" }>;
 type DecisionFetcher = ReturnType<
   typeof useFetcher<{ error?: string; success?: string }>
 >;
@@ -161,6 +191,63 @@ function formatDate(iso: string) {
     month: "short",
     day: "numeric",
   });
+}
+
+function requestCardId(refundId: number) {
+  return `refund-request-${refundId}`;
+}
+
+const HIGHLIGHT_MS = 2500;
+
+/** Scrolls to the pending request a link points at. Returns its ID briefly. */
+function useHighlightedRequest(linkedPendingId: number | null) {
+  const [highlightedId, setHighlightedId] = useState<number | null>(null);
+  const [, setSearchParams] = useSearchParams();
+
+  useEffect(() => {
+    if (linkedPendingId === null) return;
+
+    document
+      .getElementById(requestCardId(linkedPendingId))
+      ?.scrollIntoView({ block: "center" });
+    setHighlightedId(linkedPendingId);
+
+    // The link has done its job. Left in place, it would show the "You
+    // approved" notice as soon as this admin decided the request.
+    setSearchParams(withoutLinkedRefundId, {
+      replace: true,
+      preventScrollReset: true,
+    });
+  }, [linkedPendingId, setSearchParams]);
+
+  useEffect(() => {
+    if (highlightedId === null) return;
+    const timer = setTimeout(() => setHighlightedId(null), HIGHLIGHT_MS);
+    return () => clearTimeout(timer);
+  }, [highlightedId]);
+
+  return highlightedId;
+}
+
+function DecidedNotice({ decision }: { decision: DecidedRequest }) {
+  const decidedOn = new Date(decision.decidedAt).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+  });
+
+  return (
+    <p
+      role="status"
+      className="mb-6 whitespace-pre-wrap break-words rounded-lg border bg-muted p-4 text-sm"
+    >
+      {decision.isOwnDecision ? "You" : decision.adminName} {decision.status}{" "}
+      {decision.studentName}&apos;s refund request for{" "}
+      <strong>{decision.courseTitle}</strong> on {decidedOn}.{" "}
+      {decision.status === "approved"
+        ? `${formatPrice(decision.amountRefunded)} was refunded.`
+        : `Reason: ${decision.declineReason}`}
+    </p>
+  );
 }
 
 function describeConsequence({ terms, studentName }: RefundRequest) {
@@ -179,9 +266,11 @@ function describeConsequence({ terms, studentName }: RefundRequest) {
 
 function RequestCard({
   request,
+  isHighlighted,
   fetcher,
 }: {
   request: RefundRequest;
+  isHighlighted: boolean;
   fetcher: DecisionFetcher;
 }) {
   const [step, setStep] = useState<"idle" | "approve" | "confirm" | "decline">(
@@ -222,7 +311,13 @@ function RequestCard({
   ];
 
   return (
-    <Card>
+    <Card
+      id={requestCardId(request.id)}
+      className={cn(
+        "transition-shadow duration-700",
+        isHighlighted && "ring-3 ring-primary"
+      )}
+    >
       <CardContent className="space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -437,7 +532,10 @@ export function HydrateFallback() {
 }
 
 export default function AdminRefunds({ loaderData }: Route.ComponentProps) {
-  const { requests } = loaderData;
+  const { requests, linkedRequest } = loaderData;
+  const highlightedId = useHighlightedRequest(
+    linkedRequest?.status === "pending" ? linkedRequest.id : null
+  );
   // Held here, not in the card: a decided request's card disappears before it
   // could show the result.
   const fetcher = useFetcher<{ error?: string; success?: string }>();
@@ -466,6 +564,10 @@ export default function AdminRefunds({ loaderData }: Route.ComponentProps) {
         </p>
       </div>
 
+      {linkedRequest && linkedRequest.status !== "pending" && (
+        <DecidedNotice decision={linkedRequest} />
+      )}
+
       {requests.length === 0 ? (
         <Card>
           <CardContent className="py-8 text-center">
@@ -476,7 +578,12 @@ export default function AdminRefunds({ loaderData }: Route.ComponentProps) {
       ) : (
         <div className="space-y-4">
           {requests.map((request) => (
-            <RequestCard key={request.id} request={request} fetcher={fetcher} />
+            <RequestCard
+              key={request.id}
+              request={request}
+              isHighlighted={request.id === highlightedId}
+              fetcher={fetcher}
+            />
           ))}
         </div>
       )}
