@@ -5,6 +5,13 @@ import { z } from "zod";
 import type { Route } from "./+types/settings";
 import { getCurrentUserId } from "~/lib/session";
 import { parseFormData } from "~/lib/validation";
+import {
+  emailOnSchema,
+  emailTypesFor,
+  OPTIONAL_EMAIL_TYPES,
+} from "~/lib/email-choices";
+import { knockGateway } from "~/lib/knock-gateway.server";
+import { EmailChoicesCard } from "~/components/email-choices-card";
 import { Card, CardContent, CardHeader } from "~/components/ui/card";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
@@ -19,15 +26,52 @@ import {
   refunds,
 } from "~/db/schema";
 import { AlertTriangle } from "lucide-react";
-import { data, isRouteErrorResponse, Link } from "react-router";
+import {
+  data,
+  isRouteErrorResponse,
+  Link,
+  type ShouldRevalidateFunctionArgs,
+} from "react-router";
 import { db } from "~/db";
 import { desc, eq } from "drizzle-orm";
 import { cn, formatPrice } from "~/lib/utils";
 
-const settingsSchema = z.object({
-  name: z.string().trim().min(1, "Name cannot be empty."),
-  bio: z.string().trim().optional(),
-});
+const settingsSchema = z.discriminatedUnion("intent", [
+  z.object({
+    intent: z.literal("save-profile"),
+    name: z.string().trim().min(1, "Name cannot be empty."),
+    bio: z.string().trim().optional(),
+  }),
+  z.object({
+    intent: z.literal("set-email-choice"),
+    type: z.enum(OPTIONAL_EMAIL_TYPES),
+    on: emailOnSchema,
+  }),
+]);
+
+function findEmailTypes(user: { id: number; role: UserRole }) {
+  const course = db
+    .select({ id: courses.id })
+    .from(courses)
+    .where(eq(courses.instructorId, user.id))
+    .limit(1)
+    .get();
+  return emailTypesFor({ role: user.role, teachesCourse: Boolean(course) });
+}
+
+/** The switches this person sees. Rejects if Knock can't be reached. */
+async function loadEmailChoices(user: { id: number; role: UserRole }) {
+  try {
+    const choices = await knockGateway.getEmailChoices(user.id);
+    return findEmailTypes(user).map((type) => ({
+      type,
+      on: choices[type],
+    }));
+  } catch (error) {
+    console.error("[email choices] Couldn't load:", error);
+    throw error;
+  }
+}
 
 export function meta() {
   return [
@@ -74,7 +118,14 @@ export async function loader({ request }: Route.LoaderArgs) {
     .orderBy(desc(refunds.requestedAt), desc(refunds.id))
     .all();
 
+  // Not awaited, so that the page doesn't wait for Knock.
+  const emailChoices = loadEmailChoices(currentUser);
+  // The page handles a failure. This only stops one that comes before React
+  // Router is listening from crashing the server.
+  emailChoices.catch(() => {});
+
   return {
+    emailChoices,
     user: {
       id: currentUser.id,
       name: currentUser.name,
@@ -109,6 +160,20 @@ export async function action({ request }: Route.ActionArgs) {
     return data({ errors: parsed.errors }, { status: 400 });
   }
 
+  if (parsed.data.intent === "set-email-choice") {
+    const { type, on } = parsed.data;
+    if (!findEmailTypes(currentUser).includes(type)) {
+      throw data("You don't get these emails.", { status: 403 });
+    }
+    try {
+      await knockGateway.setEmailChoice(currentUser.id, type, on);
+    } catch (error) {
+      console.error("[email choices] Couldn't save:", error);
+      throw data("Couldn't save. Try again.", { status: 502 });
+    }
+    return { success: true };
+  }
+
   const { name, bio } = parsed.data;
 
   db
@@ -118,6 +183,37 @@ export async function action({ request }: Route.ActionArgs) {
     .returning()
     .get();
   return { success: true };
+}
+
+/**
+ * Turns any failure to save an email choice into an answer, so that the switch
+ * can say so. Thrown, it would replace the whole of Settings.
+ */
+export async function clientAction({
+  request,
+  serverAction,
+}: Route.ClientActionArgs) {
+  // A copy, because the server needs the form too.
+  const formData = await request.clone().formData();
+  if (formData.get("intent") !== "set-email-choice") return serverAction();
+
+  try {
+    return await serverAction();
+  } catch (error) {
+    console.error("[email choices] Couldn't save:", error);
+    // With a failed status, React Router doesn't reload the layout. If Cadence
+    // can't be reached, that would fail and replace the page as well.
+    return data({ success: false }, { status: 502 });
+  }
+}
+
+// The switch already shows the new choice, so don't ask Knock for it again.
+export function shouldRevalidate({
+  formData,
+  defaultShouldRevalidate,
+}: ShouldRevalidateFunctionArgs) {
+  if (formData?.get("intent") === "set-email-choice") return false;
+  return defaultShouldRevalidate;
 }
 
 const REFUND_STATUS_BADGES: Record<
@@ -156,7 +252,7 @@ function RefundStatusBadge({ status }: { status: RefundStatus }) {
 }
 
 export default function Settings({ loaderData }: Route.ComponentProps) {
-  const { user, refundRequests } = loaderData;
+  const { user, refundRequests, emailChoices } = loaderData;
   const pendingCount = refundRequests.filter(
     (refundRequest) => refundRequest.status === RefundStatus.Requested
   ).length;
@@ -197,6 +293,7 @@ export default function Settings({ loaderData }: Route.ComponentProps) {
         </CardHeader>
         <CardContent>
           <fetcher.Form method="post" className="space-y-4">
+            <input type="hidden" name="intent" value="save-profile" />
             <div className="space-y-2">
               <Label htmlFor="name">Name</Label>
               <Input
@@ -245,6 +342,9 @@ export default function Settings({ loaderData }: Route.ComponentProps) {
           </fetcher.Form>
         </CardContent>
       </Card>
+
+      {/* The key drops the last person's choices when the user is switched. */}
+      <EmailChoicesCard key={user.id} choices={emailChoices} />
 
       {refundRequests.length > 0 && (
         <Card className="mt-8 max-w-md">

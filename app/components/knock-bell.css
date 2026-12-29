@@ -1,0 +1,11 @@
+/* Cadence's colours for Knock's list. Import it after Knock's own CSS. */
+:root {
+  --rnf-font-family-sanserif: var(--font-sans);
+  --rnf-color-brand-500: var(--primary);
+  --rnf-color-brand-700: var(--primary);
+  --rnf-notification-cell-unread-dot-bg-color: var(--primary);
+  --rnf-notification-cell-unread-dot-border-color: var(--primary);
+  --rnf-notification-cell-active-bg-color: var(--accent);
+  --rnf-notification-feed-popover-max-w: 340px;
+  --rnf-notification-feed-popover-border-radius: var(--radius);
+}

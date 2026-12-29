@@ -1,10 +1,17 @@
+import { inspect } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { eq } from "drizzle-orm";
 import * as schema from "~/db/schema";
+import type { KnockGateway } from "~/lib/knock-gateway.server";
+import { ALL_SETTINGS, fakeKnock, seedKnockPrefix } from "~/test/fake-knock";
 import { createTestKnockGateway } from "~/test/knock-gateway";
+import { NOTIFICATION_EXAMPLES } from "~/test/notification-examples";
 import { createTestDb, seedBaseData } from "~/test/setup";
 
 let testDb: ReturnType<typeof createTestDb>;
 let gateway: ReturnType<typeof createTestKnockGateway>;
+/** Used instead of `gateway` once a test sets it. */
+let realGateway: KnockGateway | undefined;
 
 vi.mock("~/db", () => ({
   get db() {
@@ -14,14 +21,14 @@ vi.mock("~/db", () => ({
 
 vi.mock("~/lib/knock-gateway.server", () => ({
   get knockGateway() {
-    return gateway;
+    return realGateway ?? gateway;
   },
 }));
 
 import {
   countStuckNotifications,
   sendDueNotifications,
-} from "./notifications.server";
+} from "./send-notifications.server";
 import { approveRefundRequest } from "./refunds.server";
 
 const MINUTE = 60_000;
@@ -37,6 +44,7 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   testDb = createTestDb();
   gateway = createTestKnockGateway();
+  realGateway = undefined;
 
   const base = seedBaseData(testDb);
   const admin = testDb
@@ -68,6 +76,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -99,11 +108,79 @@ describe("retrying a notification that Knock doesn't accept", () => {
   it("sends exactly the same thing every time", async () => {
     gateway.behavior = "fail";
 
+    await sendDueNotifications();
+    testDb
+      .update(schema.users)
+      .set({ name: "New", email: "new@example.com" })
+      .where(eq(schema.users.id, gateway.sent[0].recipient.id))
+      .run();
     await recordTries();
 
     // The idempotency key included, so Knock can ignore a repeat.
     const distinct = new Set(gateway.sent.map((sent) => JSON.stringify(sent)));
     expect(distinct.size).toBe(1);
+  });
+
+  it("sends Knock the same request after a deploy changes the links, sender and prefix", async () => {
+    const { createKnockGateway } = await vi.importActual<
+      typeof import("~/lib/knock-gateway.server")
+    >("~/lib/knock-gateway.server");
+    // A type that people can turn off, so that its request has that link too.
+    testDb
+      .update(schema.pendingNotifications)
+      .set({
+        ...NOTIFICATION_EXAMPLES[schema.NotificationType.RefundRequest][0],
+        // It has been decided, which would stop this from being sent.
+        refundId: null,
+      })
+      .run();
+    seedKnockPrefix(testDb);
+    const knock = fakeKnock();
+    knock.behavior = "fail";
+    realGateway = createKnockGateway(ALL_SETTINGS);
+    await sendDueNotifications();
+
+    testDb.update(schema.knockPrefix).set({ prefix: "new-prefix-" }).run();
+    realGateway = createKnockGateway({
+      ...ALL_SETTINGS,
+      APP_URL: "https://new.cadence.test",
+      EMAIL_FROM_ADDRESS: "new@cadence.test",
+      EMAIL_REPLY_TO: "new-support@cadence.test",
+      EMAIL_TEST_ADDRESS: "new-inbox@cadence.test",
+      TURN_OFF_LINK_SECRET: "another-secret-of-32-characters!",
+    });
+    knock.behavior = "accept";
+    setAge(HOUR);
+    await sendDueNotifications();
+
+    expect(knock.requests).toHaveLength(2);
+    const [first, retry] = knock.requests;
+    // As text, because the order may matter to Knock too.
+    expect(JSON.stringify(retry.body)).toBe(JSON.stringify(first.body));
+    expect(retry.url).toBe(first.url);
+    expect(retry.headers.get("idempotency-key")).toBe(
+      first.headers.get("idempotency-key")
+    );
+    expect(countStuckNotifications()).toEqual({ waiting: 0, failed: 0 });
+
+    const logged = inspect(vi.mocked(console.error).mock.calls);
+    expect(logged).toContain("Could not send");
+    expect(logged).not.toContain("turn-off-emails");
+  });
+
+  it("doesn't log the request if saving it fails, and sends nothing", async () => {
+    const save = "UPDATE OF payload ON pending_notifications";
+    testDb.run(
+      `CREATE TRIGGER refuse_payload BEFORE ${save} BEGIN SELECT RAISE(ABORT, 'disk full'); END`
+    );
+    gateway.prepare = () => ({ link: "/turn-off-emails/secret" });
+
+    await sendDueNotifications();
+
+    expect(gateway.sent).toEqual([]);
+    const logged = inspect(vi.mocked(console.error).mock.calls);
+    expect(logged).toContain("Could not send");
+    expect(logged).not.toContain("turn-off-emails");
   });
 
   it("logs each failure, and logs once when it gives up", async () => {
@@ -200,7 +277,7 @@ describe("a send that is still going", () => {
     startSlowSend();
 
     vi.resetModules();
-    const reloaded = await import("./notifications.server");
+    const reloaded = await import("./send-notifications.server");
     setAge(3 * HOUR);
     await reloaded.sendDueNotifications();
 

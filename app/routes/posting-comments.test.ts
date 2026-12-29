@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "~/db/schema";
+import { createTestKnockGateway } from "~/test/knock-gateway";
 import { requestAs } from "~/test/requests";
 import { createTestDb, seedBaseData } from "~/test/setup";
 
@@ -9,6 +10,11 @@ vi.mock("~/db", () => ({
   get db() {
     return testDb;
   },
+}));
+
+// Who is notified is tested in comment-notifications.test.ts.
+vi.mock("~/lib/knock-gateway.server", () => ({
+  knockGateway: createTestKnockGateway(),
 }));
 
 import {

@@ -15,10 +15,11 @@ import type { Route } from "./+types/admin.refunds";
 import { db } from "~/db";
 import { RefundStatus, users, UserRole } from "~/db/schema";
 import { getCurrentUserId } from "~/lib/session";
+import { markRefundRequestAsReadInBackground } from "~/lib/change-notifications.server";
 import {
   countStuckNotifications,
   sendDueNotificationsInBackground,
-} from "~/lib/notifications.server";
+} from "~/lib/send-notifications.server";
 import { parseFormData } from "~/lib/validation";
 import {
   approveRefundRequest,
@@ -171,6 +172,7 @@ export async function action({ request }: Route.ActionArgs) {
   }
 
   sendDueNotificationsInBackground();
+  markRefundRequestAsReadInBackground(decision.refundId);
 
   return {
     success:

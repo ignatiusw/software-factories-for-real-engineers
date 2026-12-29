@@ -1,84 +1,33 @@
 import {
   and,
   eq,
+  inArray,
   isNotNull,
   isNull,
   lt,
   lte,
+  ne,
   notInArray,
+  or,
   type SQL,
 } from "drizzle-orm";
 import { db } from "~/db";
 import {
+  comments,
   NotificationType,
   pendingNotifications,
+  refunds,
   RefundStatus,
-  users,
 } from "~/db/schema";
-import { knockGateway } from "~/lib/knock-gateway.server";
 import {
-  notificationEventSchema,
-  type NotificationEvent,
-} from "~/lib/notification-events";
+  knockGateway,
+  type OutgoingNotification,
+} from "~/lib/knock-gateway.server";
+import { notificationEventSchema } from "~/lib/notification-events";
 import { STUCK_AFTER_MINUTES } from "~/lib/notification-limits";
-import { findRefundDecision } from "~/lib/refund-decisions.server";
-import { formatPrice } from "~/lib/utils";
 
-// ─── Notifications ───
-// Each event has one function that works out who to tell and saves a row for
-// each of them. Call it inside the event's own transaction, so that both are
-// saved or neither is. Once the transaction is over, call
-// sendDueNotificationsInBackground.
-//
-// Uses positional parameters (project convention).
-
-// ─── Events ───
-
-function saveNotification(
-  recipientId: number,
-  event: NotificationEvent,
-  subject: { commentId: number } | { refundId: number }
-) {
-  db.insert(pendingNotifications)
-    .values({ recipientId, ...event, ...subject })
-    .run();
-}
-
-/**
- * Tells the student who made a refund request that it was decided. Call after
- * the decision is written. `accessNote` says what happens to their access.
- */
-export function saveRefundDecisionNotification(
-  refundId: number,
-  accessNote: string
-) {
-  const decision = findRefundDecision(refundId);
-  if (!decision) {
-    throw new Error(`Refund request ${refundId} has not been decided.`);
-  }
-
-  const { status, amountRefunded } = decision;
-
-  saveNotification(
-    decision.studentId,
-    {
-      type: NotificationType.RefundDecision,
-      data: {
-        refundRequestId: refundId,
-        studentName: decision.studentName,
-        courseTitle: decision.courseTitle,
-        decision: status,
-        amountRefunded:
-          status === RefundStatus.Approved ? formatPrice(amountRefunded) : null,
-        declineReason: decision.declineReason,
-        accessNote,
-      },
-    },
-    { refundId }
-  );
-}
-
-// ─── Sending ───
+// ─── Sending notifications ───
+// Sends the rows that save-notifications.server.ts saved, and retries them.
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -113,6 +62,7 @@ const keysBeingSent = (globalThis.notificationKeysBeingSent ??= new Set());
  */
 export async function sendDueNotifications() {
   const now = new Date();
+  deleteOutdatedNotifications();
   giveUpOnOldNotifications(now);
   deleteOldFailures(now);
 
@@ -125,6 +75,40 @@ export async function sendDueNotifications() {
 
 function timeBefore(now: Date, ms: number) {
   return new Date(now.getTime() - ms).toISOString();
+}
+
+/**
+ * Deletes what is still waiting to be sent or retried but no longer worth
+ * telling anyone: a comment that has been deleted, or a refund request that has
+ * been decided. The student's receipt and decision are about the same request,
+ * and still go.
+ */
+function deleteOutdatedNotifications() {
+  const decidedRequests = db
+    .select({ id: refunds.id })
+    .from(refunds)
+    .where(ne(refunds.status, RefundStatus.Requested));
+
+  const deletedComments = db
+    .select({ id: comments.id })
+    .from(comments)
+    .where(isNotNull(comments.deletedAt));
+
+  db.delete(pendingNotifications)
+    .where(
+      and(
+        isNull(pendingNotifications.failedAt),
+        notInArray(pendingNotifications.idempotencyKey, [...keysBeingSent]),
+        or(
+          inArray(pendingNotifications.commentId, deletedComments),
+          and(
+            eq(pendingNotifications.type, NotificationType.RefundRequest),
+            inArray(pendingNotifications.refundId, decidedRequests)
+          )
+        )
+      )
+    )
+    .run();
 }
 
 function giveUpOnOldNotifications(now: Date) {
@@ -189,22 +173,34 @@ function claimDueNotifications(now: Date) {
   return due;
 }
 
+/** Makes what Knock is sent, and saves it so that every retry sends the same. */
+function preparePayload(rowId: number, notification: OutgoingNotification) {
+  const payload = knockGateway.prepare(notification);
+  try {
+    db.update(pendingNotifications)
+      .set({ payload })
+      .where(eq(pendingNotifications.id, rowId))
+      .run();
+  } catch {
+    // The error itself holds the payload, which must never be logged.
+    throw new Error("Could not save what Knock would be sent.");
+  }
+  return payload;
+}
+
 async function sendNotification(row: typeof pendingNotifications.$inferSelect) {
   keysBeingSent.add(row.idempotencyKey);
   try {
     const event = notificationEventSchema.parse(row);
-    const recipient = db
-      .select({ id: users.id, email: users.email })
-      .from(users)
-      .where(eq(users.id, row.recipientId))
-      .get();
-    if (!recipient) throw new Error(`User ${row.recipientId} not found.`);
-
-    await knockGateway.send({
+    const notification = {
       ...event,
       idempotencyKey: row.idempotencyKey,
-      recipient,
-    });
+      recipient: { id: row.recipientId, email: row.recipientEmail },
+    };
+    await knockGateway.send(
+      notification,
+      row.payload ?? preparePayload(row.id, notification)
+    );
 
     db.delete(pendingNotifications)
       .where(eq(pendingNotifications.id, row.id))

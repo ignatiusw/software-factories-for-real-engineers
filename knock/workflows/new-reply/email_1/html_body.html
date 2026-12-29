@@ -1,0 +1,14 @@
+{% if total_activities > 1 %}
+<p>There are {{ total_activities }} new replies in a thread on <strong>{{ activities[0].lesson_title_html }}</strong>, in {{ activities[0].course_title_html }}:</p>
+{% for activity in activities %}
+<p><strong>{{ activity.author_name_html }}</strong>: "{{ activity.quote_html }}" &middot; <a href="{{ activity.comment_url }}">View reply</a></p>
+{% endfor %}
+{% if total_activities > 10 %}
+<p>And {{ total_activities | minus: 10 }} more.</p>
+{% endif %}
+<p><a class="button" href="{{ activities[0].comment_url }}">View thread</a></p>
+{% else %}
+<p><strong>{{ activities[0].author_name_html }}</strong> replied in a thread on <strong>{{ activities[0].lesson_title_html }}</strong>, in {{ activities[0].course_title_html }}: "{{ activities[0].quote_html }}"</p>
+<p><a class="button" href="{{ activities[0].comment_url }}">View reply</a></p>
+{% endif %}
+<p class="footer">You're getting this because you commented in this thread. Replies to this email aren't posted to the thread.<br /><a href="{{ data.turn_off_url }}">Turn off reply emails</a> &middot; <a href="{{ data.settings_url }}">Email settings</a></p>

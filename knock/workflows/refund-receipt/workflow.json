@@ -1,0 +1,25 @@
+{
+  "$schema": "https://schemas.knock.app/cli/workflow.json",
+  "name": "Refund receipt",
+  "settings": { "override_preferences": true },
+  "steps": [
+    {
+      "ref": "email_1",
+      "type": "channel",
+      "channel_key": "resend",
+      "channel_overrides": {
+        "from_name": "Cadence",
+        "from_address": "{{ data.from_address }}",
+        "reply_to_address": "{{ data.reply_to_address }}",
+        "link_tracking": false,
+        "open_tracking": false
+      },
+      "template": {
+        "settings": { "layout_key": "cadence" },
+        "subject": "We received your refund request for {{ data.course_title }}",
+        "html_body@": "email_1/html_body.html",
+        "text_body@": "email_1/text_body.txt"
+      }
+    }
+  ]
+}

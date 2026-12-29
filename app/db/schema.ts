@@ -39,6 +39,12 @@ export enum RefundStatus {
 
 export enum NotificationType {
   RefundDecision = "refund_decision",
+  RefundRequest = "refund_request",
+  // Not a Notification (see GLOSSARY.md), but saved and sent the same way.
+  RefundReceipt = "refund_receipt",
+  SeatClaimed = "seat_claimed",
+  NewQuestion = "new_question",
+  NewReply = "new_reply",
 }
 
 export enum TeamMemberRole {
@@ -388,6 +394,8 @@ export const pendingNotifications = sqliteTable(
     recipientId: integer("recipient_id")
       .notNull()
       .references(() => users.id),
+    // As it was when the event happened, like the wording below.
+    recipientEmail: text("recipient_email").notNull(),
     // What the wording needs, as it was when the event happened. The shape
     // depends on the type: see notificationEventSchema.
     data: text("data", { mode: "json" }).notNull(),
@@ -396,6 +404,11 @@ export const pendingNotifications = sqliteTable(
       .notNull()
       .unique()
       .$defaultFn(() => crypto.randomUUID()),
+    // The finished request to Knock, saved before the first try and sent again on
+    // every retry, because Knock refuses one that differs. Null until then, and
+    // without Knock keys. Never log it: its links let whoever reads them turn
+    // off the recipient's emails.
+    payload: text("payload", { mode: "json" }),
     // What the notification is about. At most one of these is set.
     commentId: integer("comment_id").references(() => comments.id),
     refundId: integer("refund_id").references(() => refunds.id),
@@ -411,3 +424,10 @@ export const pendingNotifications = sqliteTable(
   },
   (table) => [index("pending_notifications_next_due_idx").on(table.nextDueAt)]
 );
+
+// Goes in front of every ID sent to Knock, so that local databases sharing
+// Knock's Development environment stay apart. The seed script adds the only
+// row. Production's table is empty: its IDs have no prefix.
+export const knockPrefix = sqliteTable("knock_prefix", {
+  prefix: text("prefix").primaryKey(),
+});

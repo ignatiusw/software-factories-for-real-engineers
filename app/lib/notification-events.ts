@@ -22,8 +22,81 @@ const refundDecisionSchema = z.object({
   }),
 });
 
+const refundRequestSchema = z.object({
+  type: z.literal(NotificationType.RefundRequest),
+  // Never add the student's reason: it stays in Cadence.
+  data: z.object({
+    refundRequestId: z.number().int(),
+    studentName: z.string(),
+    courseTitle: z.string(),
+    /** Formatted, like "$49.00". */
+    maxRefund: z.string(),
+  }),
+});
+
+const refundReceiptSchema = z.object({
+  type: z.literal(NotificationType.RefundReceipt),
+  data: z.object({
+    refundRequestId: z.number().int(),
+    studentName: z.string(),
+    courseTitle: z.string(),
+    /** Formatted, like "$49.00". */
+    amountPaid: z.string(),
+    /** The most that can be refunded, in sentences. Null if nothing was paid. */
+    maxRefundNote: z.string().nullable(),
+    /** What any refund would end, as a sentence. Null if nothing. */
+    consequence: z.string().nullable(),
+  }),
+});
+
+const seatClaimedSchema = z.object({
+  type: z.literal(NotificationType.SeatClaimed),
+  data: z.object({
+    teamPurchaseId: z.number().int(),
+    claimantName: z.string(),
+    courseTitle: z.string(),
+  }),
+});
+
+/** What a Notification about a comment carries, whichever type it is. */
+const commentDataSchema = z.object({
+  commentId: z.number().int(),
+  /** The Question's ID. For a new Question, the same as commentId. */
+  threadId: z.number().int(),
+  courseId: z.number().int(),
+  authorName: z.string(),
+  lessonTitle: z.string(),
+  courseTitle: z.string(),
+  /** Made by quoteComment. */
+  quote: z.string(),
+  /** Made by commentPath. */
+  commentPath: z.string(),
+});
+
+export type CommentNotificationData = z.infer<typeof commentDataSchema>;
+
+const newQuestionSchema = z.object({
+  type: z.literal(NotificationType.NewQuestion),
+  data: commentDataSchema,
+});
+
+const newReplySchema = z.object({
+  type: z.literal(NotificationType.NewReply),
+  data: commentDataSchema,
+});
+
 export const notificationEventSchema = z.discriminatedUnion("type", [
   refundDecisionSchema,
+  refundRequestSchema,
+  refundReceiptSchema,
+  seatClaimedSchema,
+  newQuestionSchema,
+  newReplySchema,
 ]);
 
 export type NotificationEvent = z.infer<typeof notificationEventSchema>;
+
+export type NotificationEventData<Type extends NotificationType> = Extract<
+  NotificationEvent,
+  { type: Type }
+>["data"];

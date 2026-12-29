@@ -1,6 +1,11 @@
 import { eq } from "drizzle-orm";
 import { db } from "~/db";
 import { comments, courses, lessons, modules } from "~/db/schema";
+import {
+  saveQuestionNotification,
+  saveReplyNotifications,
+} from "~/lib/save-notifications.server";
+import { sendDueNotificationsInBackground } from "~/lib/send-notifications.server";
 import { MIN_COMMENT_LENGTH, MAX_COMMENT_LENGTH } from "~/lib/comments";
 
 // ─── Comments ───
@@ -43,7 +48,8 @@ export function parseCommentBody(body: string) {
 }
 
 /**
- * Saves a Question, or a Reply when `parentId` is given. Throws an Error whose
+ * Saves a Question, or a Reply when `parentId` is given, and notifies whoever
+ * should hear about it. Throws an Error whose
  * message can be shown to the person posting. Callers must already have checked
  * that `userId` may post on this lesson.
  */
@@ -73,9 +79,22 @@ export function createComment(
     }
   }
 
-  return db
-    .insert(comments)
-    .values({ userId, lessonId, parentId, body: trimmed })
-    .returning()
-    .get();
+  // better-sqlite3 has one connection and runs synchronously, so the plain `db`
+  // calls in here are part of this transaction.
+  const comment = db.transaction(
+    () => {
+      const saved = db
+        .insert(comments)
+        .values({ userId, lessonId, parentId, body: trimmed })
+        .returning()
+        .get();
+      if (parentId === null) saveQuestionNotification(saved.id);
+      else saveReplyNotifications(saved.id);
+      return saved;
+    },
+    { behavior: "immediate" }
+  );
+
+  sendDueNotificationsInBackground();
+  return comment;
 }

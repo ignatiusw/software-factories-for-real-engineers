@@ -26,6 +26,7 @@ import {
   getCommentById,
   getCourseForLesson,
 } from "~/lib/comments.server";
+import { withdrawCommentInBackground } from "~/lib/change-notifications.server";
 import { db } from "~/db";
 import {
   categories,
@@ -424,12 +425,15 @@ function deleteComment(commentId: number, userId: number, isStaff: boolean) {
     return existing;
   }
 
-  return db
+  const deleted = db
     .update(comments)
     .set({ deletedAt: new Date().toISOString() })
     .where(eq(comments.id, commentId))
     .returning()
     .get();
+
+  withdrawCommentInBackground(commentId);
+  return deleted;
 }
 
 function getQuizByLessonId(lessonId: number) {
