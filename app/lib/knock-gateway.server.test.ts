@@ -291,6 +291,32 @@ describe("finding and changing bell rows", () => {
     ]);
   });
 
+  it("archives rows, at most 50 at a time", async () => {
+    const rowIds = Array.from({ length: 51 }, (_, index) => `row_${index}`);
+
+    await createKnockGateway(ALL_SETTINGS).archiveRows(rowIds);
+
+    const path = "/v1/messages/batch/archived";
+    expect(changes()).toEqual([
+      { path, body: { message_ids: rowIds.slice(0, 50) } },
+      { path, body: { message_ids: ["row_50"] } },
+    ]);
+  });
+
+  it("cancels waiting emails by the prefixed ID", async () => {
+    await createKnockGateway(ALL_SETTINGS).cancelEmails({
+      workflow: "new-reply",
+      id: 31,
+    });
+
+    expect(changes()).toEqual([
+      {
+        path: "/v1/workflows/new-reply/cancel",
+        body: { cancellation_key: `${TEST_PREFIX}31` },
+      },
+    ]);
+  });
+
   it("changes at most 50 rows at a time", async () => {
     const rowIds = Array.from({ length: 51 }, (_, index) => `row_${index}`);
 
@@ -323,6 +349,14 @@ describe("finding and changing bell rows", () => {
 
     await expect(gateway.markRowsAsRead(["row_1"])).rejects.toThrow();
     expect(knock.requests).toHaveLength(2);
+
+    await expect(gateway.archiveRows(["row_1"])).rejects.toThrow();
+    expect(knock.requests).toHaveLength(3);
+
+    await expect(
+      gateway.cancelEmails({ workflow: "new-reply", id: 31 })
+    ).rejects.toThrow();
+    expect(knock.requests).toHaveLength(4);
   });
 
   it("does nothing without Knock keys", async () => {
@@ -330,6 +364,8 @@ describe("finding and changing bell rows", () => {
 
     expect(await gateway.findRows(search)).toEqual([]);
     await gateway.markRowsAsRead(["row_1"]);
+    await gateway.archiveRows(["row_1"]);
+    await gateway.cancelEmails({ workflow: "new-reply", id: 31 });
     expect(knock.requests).toEqual([]);
   });
 });

@@ -373,8 +373,9 @@ function timeBefore(now: Date, ms: number) {
 
 /**
  * Deletes what is still waiting to be sent or retried but no longer worth
- * telling anyone: a refund request that has been decided. The student's receipt
- * and decision are about the same request, and still go.
+ * telling anyone: a comment that has been deleted, or a refund request that has
+ * been decided. The student's receipt and decision are about the same request,
+ * and still go.
  */
 function deleteOutdatedNotifications() {
   const decidedRequests = db
@@ -382,13 +383,23 @@ function deleteOutdatedNotifications() {
     .from(refunds)
     .where(ne(refunds.status, RefundStatus.Requested));
 
+  const deletedComments = db
+    .select({ id: comments.id })
+    .from(comments)
+    .where(isNotNull(comments.deletedAt));
+
   db.delete(pendingNotifications)
     .where(
       and(
         isNull(pendingNotifications.failedAt),
         notInArray(pendingNotifications.idempotencyKey, [...keysBeingSent]),
-        eq(pendingNotifications.type, NotificationType.RefundRequest),
-        inArray(pendingNotifications.refundId, decidedRequests)
+        or(
+          inArray(pendingNotifications.commentId, deletedComments),
+          and(
+            eq(pendingNotifications.type, NotificationType.RefundRequest),
+            inArray(pendingNotifications.refundId, decidedRequests)
+          )
+        )
       )
     )
     .run();
@@ -512,6 +523,47 @@ async function markRefundRequestAsRead(refundId: number) {
     id: refundId,
   });
   if (rowIds.length > 0) await knockGateway.markRowsAsRead(rowIds);
+}
+
+const COMMENT_WORKFLOWS = ["new-question", "new-reply"];
+
+/**
+ * Takes a deleted comment out of everyone's bell and any email still waiting,
+ * without making the caller wait. Never throws. Notifications about its Replies
+ * stay.
+ */
+export function withdrawCommentInBackground(commentId: number) {
+  withdrawComment(commentId).catch((error: unknown) => {
+    console.error(
+      `[notification] Could not fully withdraw comment ${commentId}:`,
+      error
+    );
+  });
+}
+
+async function withdrawComment(commentId: number) {
+  // Each on its own, so that one failing doesn't stop the others.
+  const results = await Promise.allSettled(
+    COMMENT_WORKFLOWS.flatMap((workflow) => [
+      knockGateway.cancelEmails({ workflow, id: commentId }),
+      archiveCommentRows(workflow, commentId),
+    ])
+  );
+  const errors = results.flatMap((result) =>
+    result.status === "rejected" ? [result.reason] : []
+  );
+  if (errors.length > 0) {
+    throw new AggregateError(errors, `${errors.length} calls to Knock failed`);
+  }
+}
+
+async function archiveCommentRows(workflow: string, commentId: number) {
+  const rowIds = await knockGateway.findRows({
+    workflow,
+    idName: "comment_id",
+    id: commentId,
+  });
+  if (rowIds.length > 0) await knockGateway.archiveRows(rowIds);
 }
 
 // ─── Failures ───

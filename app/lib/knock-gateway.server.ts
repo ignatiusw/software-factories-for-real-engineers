@@ -43,6 +43,14 @@ export type RowSearch = {
   id: number;
 };
 
+/** Which waiting emails to cancel. */
+export type EmailCancellation = {
+  /** The name of its folder in knock/workflows. */
+  workflow: string;
+  /** Cadence's own ID that its cancellation key is made from. */
+  id: number;
+};
+
 export interface KnockGateway {
   /**
    * Resolves once the notification is accepted, and rejects if it isn't. Must
@@ -62,6 +70,13 @@ export interface KnockGateway {
   findRows(search: RowSearch): Promise<string[]>;
   /** Marks rows as seen and as read. They stay in the bell. */
   markRowsAsRead(rowIds: string[]): Promise<void>;
+  /** Takes rows out of the bell. */
+  archiveRows(rowIds: string[]): Promise<void>;
+  /**
+   * Takes something out of everyone's emails that are still waiting to go. Does
+   * nothing to an email already sent, or to bell rows.
+   */
+  cancelEmails(cancellation: EmailCancellation): Promise<void>;
 }
 
 /** Used when there are no Knock keys. Logging a notification accepts it. */
@@ -79,6 +94,8 @@ const logGateway: KnockGateway = {
     return [];
   },
   async markRowsAsRead() {},
+  async archiveRows() {},
+  async cancelEmails() {},
 };
 
 /**
@@ -97,6 +114,15 @@ async function withTimeLimit<Result>(
   }
 }
 
+/** Splits rows into as many as one call may change. */
+function splitForCalls(rowIds: string[]) {
+  const groups: string[][] = [];
+  for (let start = 0; start < rowIds.length; start += ROWS_PER_CALL) {
+    groups.push(rowIds.slice(start, start + ROWS_PER_CALL));
+  }
+  return groups;
+}
+
 function createRealGateway(settings: NotificationSettings): KnockGateway {
   const knock = new Knock({
     apiKey: settings.knock.secretKey,
@@ -110,7 +136,7 @@ function createRealGateway(settings: NotificationSettings): KnockGateway {
    * and only a header says that it skipped one.
    */
   async function changeRows(
-    change: "markAsSeen" | "markAsRead",
+    change: "markAsSeen" | "markAsRead" | "archive",
     ids: string[]
   ) {
     const { response } = await withTimeLimit((signal) =>
@@ -187,11 +213,25 @@ function createRealGateway(settings: NotificationSettings): KnockGateway {
     },
 
     async markRowsAsRead(rowIds) {
-      for (let start = 0; start < rowIds.length; start += ROWS_PER_CALL) {
-        const ids = rowIds.slice(start, start + ROWS_PER_CALL);
+      for (const ids of splitForCalls(rowIds)) {
         await changeRows("markAsSeen", ids);
         await changeRows("markAsRead", ids);
       }
+    },
+
+    async archiveRows(rowIds) {
+      for (const ids of splitForCalls(rowIds)) await changeRows("archive", ids);
+    },
+
+    async cancelEmails({ workflow, id }) {
+      const cancellationKey = `${readKnockPrefix(settings)}${id}`;
+      await withTimeLimit((signal) =>
+        knock.workflows.cancel(
+          workflow,
+          { cancellation_key: cancellationKey },
+          { signal }
+        )
+      );
     },
   };
 }

@@ -1,11 +1,12 @@
 import type {
+  EmailCancellation,
   KnockGateway,
   OutgoingNotification,
   RowSearch,
 } from "~/lib/knock-gateway.server";
 import { toKnockMessage } from "~/lib/knock-workflows.server";
 
-/** Someone's row in the bell. */
+/** Someone's row in the bell, and the email that goes with it. */
 type Row = {
   id: string;
   recipientId: number;
@@ -13,6 +14,9 @@ type Row = {
   data: Record<string, unknown>;
   seen: boolean;
   read: boolean;
+  archived: boolean;
+  cancellationKey?: string;
+  emailCancelled: boolean;
 };
 
 /**
@@ -44,6 +48,8 @@ export function createTestKnockGateway() {
         ...toKnockMessage(notification, { idFor: String, urlFor: String }),
         seen: false,
         read: false,
+        archived: false,
+        emailCancelled: false,
       });
     },
     /** The rows of every accepted send. */
@@ -64,6 +70,22 @@ export function createTestKnockGateway() {
       for (const row of rows) {
         if (rowIds.includes(row.id))
           Object.assign(row, { seen: true, read: true });
+      }
+    },
+    async archiveRows(rowIds: string[]) {
+      await callAboutRows();
+      for (const row of rows) {
+        if (rowIds.includes(row.id)) row.archived = true;
+      }
+    },
+    /** How cancelling emails goes. */
+    cancelBehavior: "accept" as "accept" | "fail" | "hang",
+    async cancelEmails({ workflow, id }: EmailCancellation) {
+      if (gateway.cancelBehavior === "fail") throw new Error("Knock is down");
+      if (gateway.cancelBehavior === "hang") await new Promise<never>(() => {});
+      for (const row of rows) {
+        if (row.workflow === workflow && row.cancellationKey === String(id))
+          row.emailCancelled = true;
       }
     },
     async getFeedAccess() {
