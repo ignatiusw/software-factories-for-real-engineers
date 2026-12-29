@@ -15,10 +15,10 @@ import type { Route } from "./+types/admin.refunds";
 import { db } from "~/db";
 import { users, UserRole } from "~/db/schema";
 import { getCurrentUserId } from "~/lib/session";
+import { sendDueNotificationsInBackground } from "~/lib/notifications.server";
 import { parseFormData } from "~/lib/validation";
 import {
   approveRefundRequest,
-  buildRefundDecisionEmail,
   declineRefundRequest,
   findRefundDecision,
   listPendingRefundRequests,
@@ -152,12 +152,7 @@ export async function action({ request }: Route.ActionArgs) {
     return data({ error: result.error }, { status: result.status });
   }
 
-  const email = buildRefundDecisionEmail(decision.refundId);
-  if (email) {
-    console.log(
-      `[email] to=${email.to} subject=${email.subject}\n${email.body}`
-    );
-  }
+  sendDueNotificationsInBackground();
 
   return {
     success:
