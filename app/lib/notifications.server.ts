@@ -5,6 +5,7 @@ import {
   isNull,
   lt,
   lte,
+  ne,
   notInArray,
   type SQL,
 } from "drizzle-orm";
@@ -14,7 +15,9 @@ import {
   NotificationType,
   pendingNotifications,
   purchases,
+  refunds,
   RefundStatus,
+  UserRole,
   users,
 } from "~/db/schema";
 import { knockGateway } from "~/lib/knock-gateway.server";
@@ -24,6 +27,8 @@ import {
 } from "~/lib/notification-events";
 import { STUCK_AFTER_MINUTES } from "~/lib/notification-limits";
 import { findRefundDecision } from "~/lib/refund-decisions.server";
+import { describeMaxRefund } from "~/lib/refund-copy";
+import type { RefundTerms } from "~/lib/refunds.server";
 import { formatPrice } from "~/lib/utils";
 
 // ─── Notifications ───
@@ -56,6 +61,83 @@ function saveNotification(
       ...subject,
     })
     .run();
+}
+
+/**
+ * Tells every admin about a new refund request, except the student who made it,
+ * who gets a receipt instead. Call after the request is written, with what a
+ * refund would do.
+ */
+export function saveRefundRequestNotifications(
+  refundId: number,
+  terms: RefundTerms
+) {
+  const request = db
+    .select({
+      studentId: users.id,
+      studentName: users.name,
+      courseTitle: courses.title,
+      amountPaid: purchases.amountPaid,
+    })
+    .from(refunds)
+    .innerJoin(purchases, eq(refunds.purchaseId, purchases.id))
+    .innerJoin(users, eq(purchases.userId, users.id))
+    .innerJoin(courses, eq(purchases.courseId, courses.id))
+    .where(eq(refunds.id, refundId))
+    .get();
+  if (!request) throw new Error(`Refund request ${refundId} not found.`);
+
+  const { studentId, studentName, courseTitle, amountPaid } = request;
+
+  const admins = db
+    .select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.role, UserRole.Admin), ne(users.id, studentId)))
+    .all();
+
+  for (const admin of admins) {
+    saveNotification(
+      admin.id,
+      {
+        type: NotificationType.RefundRequest,
+        data: {
+          refundRequestId: refundId,
+          studentName,
+          courseTitle,
+          // formatPrice calls nothing "Free".
+          maxRefund:
+            terms.maxAmount > 0 ? formatPrice(terms.maxAmount) : "$0.00",
+        },
+      },
+      { refundId }
+    );
+  }
+
+  saveNotification(
+    studentId,
+    {
+      type: NotificationType.RefundReceipt,
+      data: {
+        refundRequestId: refundId,
+        studentName,
+        courseTitle,
+        amountPaid: formatPrice(amountPaid),
+        maxRefundNote: describeMaxRefund(terms) || null,
+        consequence: describeRefundConsequence(terms),
+      },
+    },
+    { refundId }
+  );
+}
+
+/** What any refund would end, in words for the student. Null if nothing. */
+function describeRefundConsequence(terms: RefundTerms) {
+  if (terms.isTeamPurchase) {
+    return "Any refund, even a partial one, stops the coupons for its unclaimed seats from working.";
+  }
+  return terms.endsEnrollment
+    ? "Any refund, even a partial one, ends the access this purchase paid for."
+    : null;
 }
 
 /**

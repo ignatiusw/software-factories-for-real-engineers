@@ -1,0 +1,7 @@
+<p>Hi {{ data.student_name_html }},</p>
+<p>We have your refund request for "{{ data.course_title_html }}".<br />
+You paid {{ data.amount_paid }}.{% if data.max_refund_note != "" %} {{ data.max_refund_note }}{% endif %}</p>
+<p>An admin will review your request and decide whether to refund you, and how much.{% if data.consequence != "" %} {{ data.consequence }}{% endif %} You do not need to do anything else — we will email you with the decision and the amount of any refund.</p>
+<p>— The Cadence team</p>
+<p><a class="button" href="{{ data.settings_url }}">View in Settings</a></p>
+<p class="footer">You're getting this because you asked for a refund. We always send these emails.</p>

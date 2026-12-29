@@ -10,10 +10,11 @@ import {
   findPurchase,
   getRefundBlock,
   getRefundTerms,
-  type RefundTerms,
 } from "~/lib/refunds.server";
-import { describeMaxRefund } from "~/lib/refund-copy";
-import { formatPrice } from "~/lib/utils";
+import {
+  saveRefundRequestNotifications,
+  sendDueNotificationsInBackground,
+} from "~/lib/notifications.server";
 
 const refundParamsSchema = z.object({
   slug: z.string().min(1),
@@ -30,42 +31,6 @@ const refundActionSchema = z.object({
 
 function getCourseBySlug(slug: string) {
   return db.select().from(courses).where(eq(courses.slug, slug)).get();
-}
-
-/**
- * The confirmation the student gets in their inbox. There is no mail
- * transport wired up yet, so the built message goes to the server log.
- */
-function buildRefundRequestEmail(input: {
-  studentName: string;
-  studentEmail: string;
-  courseTitle: string;
-  amountPaid: number;
-  terms: RefundTerms;
-}) {
-  let consequence = "";
-  if (input.terms.isTeamPurchase) {
-    consequence =
-      " Any refund, even a partial one, stops the coupons for its unclaimed seats from working.";
-  } else if (input.terms.endsEnrollment) {
-    consequence =
-      " Any refund, even a partial one, ends the access this purchase paid for.";
-  }
-
-  return {
-    to: input.studentEmail,
-    subject: `Refund request received — ${input.courseTitle}`,
-    body: [
-      `Hi ${input.studentName},`,
-      "",
-      `We have your refund request for "${input.courseTitle}".`,
-      `You paid ${formatPrice(input.amountPaid)}. ${describeMaxRefund(input.terms)}`.trim(),
-      "",
-      `An admin will review your request and decide whether to refund you, and how much.${consequence} You do not need to do anything else — we will email you with the decision and the amount of any refund.`,
-      "",
-      "— The Cadence team",
-    ].join("\n"),
-  };
 }
 
 export async function action({ params, request }: Route.ActionArgs) {
@@ -107,44 +72,41 @@ export async function action({ params, request }: Route.ActionArgs) {
   }
 
   // Checked after the last await, so nothing can change between this and the
-  // insert.
-  const purchase = findPurchase(
-    currentUserId,
-    course.id,
-    parsed.data.purchaseId
+  // insert. A thrown response undoes the transaction, as any other error does.
+  db.transaction(
+    () => {
+      const purchase = findPurchase(
+        currentUserId,
+        course.id,
+        parsed.data.purchaseId
+      );
+
+      if (!purchase) {
+        throw data("Purchase not found.", { status: 404 });
+      }
+
+      const block = getRefundBlock(purchase);
+
+      if (block) {
+        throw data(block.message, { status: block.status });
+      }
+
+      const { id: refundId } = db
+        .insert(refunds)
+        .values({
+          purchaseId: purchase.id,
+          status: RefundStatus.Requested,
+          reason: parsed.data.reason,
+        })
+        .returning({ id: refunds.id })
+        .get();
+
+      saveRefundRequestNotifications(refundId, getRefundTerms(purchase));
+    },
+    { behavior: "immediate" }
   );
 
-  if (!purchase) {
-    throw data("Purchase not found.", { status: 404 });
-  }
-
-  const block = getRefundBlock(purchase);
-
-  if (block) {
-    throw data(block.message, { status: block.status });
-  }
-
-  db
-    .insert(refunds)
-    .values({
-      purchaseId: purchase.id,
-      status: RefundStatus.Requested,
-      reason: parsed.data.reason,
-    })
-    .returning()
-    .get();
-
-  const email = buildRefundRequestEmail({
-    studentName: student.name,
-    studentEmail: student.email,
-    courseTitle: course.title,
-    amountPaid: purchase.amountPaid,
-    terms: getRefundTerms(purchase),
-  });
-
-  console.log(
-    `[email] to=${email.to} subject=${email.subject}\n${email.body}`
-  );
+  sendDueNotificationsInBackground();
 
   return redirect("/settings");
 }
