@@ -84,6 +84,25 @@ function enroll() {
     .run();
 }
 
+/** Enrolled, but only able to view the course from India. */
+function buyAtIndianDiscount() {
+  testDb
+    .update(schema.courses)
+    .set({ price: 7900, pppEnabled: true })
+    .where(eq(schema.courses.id, base.course.id))
+    .run();
+  enroll();
+  testDb
+    .insert(schema.purchases)
+    .values({
+      userId: base.user.id,
+      courseId: base.course.id,
+      amountPaid: 3950,
+      country: "IN",
+    })
+    .run();
+}
+
 async function routeArgs(
   userId: number | null,
   init: { country?: string; form?: Record<string, string> } = {}
@@ -152,21 +171,7 @@ describe("what the lesson page sends to someone without access", () => {
   });
 
   it("holds the content back from a student blocked by country", async () => {
-    testDb
-      .update(schema.courses)
-      .set({ price: 7900, pppEnabled: true })
-      .where(eq(schema.courses.id, base.course.id))
-      .run();
-    enroll();
-    testDb
-      .insert(schema.purchases)
-      .values({
-        userId: base.user.id,
-        courseId: base.course.id,
-        amountPaid: 3950,
-        country: "IN",
-      })
-      .run();
+    buyAtIndianDiscount();
 
     const page = await load(base.user.id, "US");
 
@@ -194,15 +199,30 @@ describe("what the lesson page sends to someone with access", () => {
   it("gives the course's instructor everything without an enrollment", async () => {
     expectAllPaidContent(await load(base.instructor.id));
   });
+
+  it("gives an admin everything without an enrollment", async () => {
+    const admin = testDb
+      .insert(schema.users)
+      .values({
+        name: "Test Admin",
+        email: "admin@example.com",
+        role: schema.UserRole.Admin,
+      })
+      .returning()
+      .get();
+    expectAllPaidContent(await load(admin.id));
+  });
 });
 
 describe("what a person can do from the lesson page", () => {
   const submit = async (
-    userId: number,
-    { quiz: { id }, question, option }: ReturnType<typeof addQuiz>
+    userId: number | null,
+    { quiz: { id }, question, option }: ReturnType<typeof addQuiz>,
+    country?: string
   ) =>
     action(
       await routeArgs(userId, {
+        country,
         form: {
           intent: "submit-quiz",
           quizId: String(id),
@@ -220,6 +240,19 @@ describe("what a person can do from the lesson page", () => {
 
   it("refuses to score a quiz for a student without an enrollment", async () => {
     await expect(submit(base.user.id, quiz)).rejects.toMatchObject({
+      init: { status: 403 },
+    });
+  });
+
+  it("refuses to score a quiz for a signed-out visitor", async () => {
+    await expect(submit(null, quiz)).rejects.toMatchObject({
+      init: { status: 401 },
+    });
+  });
+
+  it("refuses to score a quiz for a student blocked by country", async () => {
+    buyAtIndianDiscount();
+    await expect(submit(base.user.id, quiz, "US")).rejects.toMatchObject({
       init: { status: 403 },
     });
   });
