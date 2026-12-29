@@ -242,3 +242,94 @@ describe("calling Knock", () => {
     expect(knock.requests).toHaveLength(1);
   });
 });
+
+describe("finding and changing bell rows", () => {
+  const search = {
+    workflow: "refund-request",
+    idName: "refund_request_id",
+    id: 7,
+  };
+
+  beforeEach(() => seedKnockPrefix(testDb));
+
+  it("finds rows on every page by the prefixed ID, in the bell only", async () => {
+    knock.pages = [["row_1", "row_2"], ["row_3"]];
+
+    expect(await createKnockGateway(ALL_SETTINGS).findRows(search)).toEqual([
+      "row_1",
+      "row_2",
+      "row_3",
+    ]);
+
+    expect(knock.requests).toHaveLength(2);
+    for (const { url } of knock.requests) {
+      const { pathname, searchParams } = new URL(url);
+      expect(pathname).toBe("/v1/messages");
+      expect(JSON.parse(searchParams.get("trigger_data") ?? "")).toEqual({
+        refund_request_id: `${TEST_PREFIX}7`,
+      });
+      expect(searchParams.get("source")).toBe("refund-request");
+      expect(searchParams.get("channel_id")).toBe(
+        ALL_SETTINGS.KNOCK_FEED_CHANNEL_ID
+      );
+    }
+  });
+
+  const changes = () =>
+    knock.requests.map(({ url, body }) => ({
+      path: new URL(url).pathname,
+      body,
+    }));
+
+  it("marks rows as seen, then as read", async () => {
+    await createKnockGateway(ALL_SETTINGS).markRowsAsRead(["row_1", "row_2"]);
+
+    const body = { message_ids: ["row_1", "row_2"] };
+    expect(changes()).toEqual([
+      { path: "/v1/messages/batch/seen", body },
+      { path: "/v1/messages/batch/read", body },
+    ]);
+  });
+
+  it("changes at most 50 rows at a time", async () => {
+    const rowIds = Array.from({ length: 51 }, (_, index) => `row_${index}`);
+
+    await createKnockGateway(ALL_SETTINGS).markRowsAsRead(rowIds);
+
+    const first = { message_ids: rowIds.slice(0, 50) };
+    const rest = { message_ids: ["row_50"] };
+    expect(changes()).toEqual([
+      { path: "/v1/messages/batch/seen", body: first },
+      { path: "/v1/messages/batch/read", body: first },
+      { path: "/v1/messages/batch/seen", body: rest },
+      { path: "/v1/messages/batch/read", body: rest },
+    ]);
+  });
+
+  it("fails if Knock accepts the call but skips a row", async () => {
+    knock.skippedRowIds = "row_2";
+
+    await expect(
+      createKnockGateway(ALL_SETTINGS).markRowsAsRead(["row_1", "row_2"])
+    ).rejects.toThrow("row_2");
+  });
+
+  it("fails after one request when Knock refuses", async () => {
+    knock.behavior = "fail";
+    const gateway = createKnockGateway(ALL_SETTINGS);
+
+    await expect(gateway.findRows(search)).rejects.toThrow();
+    expect(knock.requests).toHaveLength(1);
+
+    await expect(gateway.markRowsAsRead(["row_1"])).rejects.toThrow();
+    expect(knock.requests).toHaveLength(2);
+  });
+
+  it("does nothing without Knock keys", async () => {
+    const gateway = createKnockGateway({ NODE_ENV: "development" });
+
+    expect(await gateway.findRows(search)).toEqual([]);
+    await gateway.markRowsAsRead(["row_1"]);
+    expect(knock.requests).toEqual([]);
+  });
+});

@@ -13,10 +13,23 @@ import {
 
 const TIMEOUT_MS = 10_000;
 
+/** Knock doesn't say how many rows one call may change. This many is safe. */
+const ROWS_PER_CALL = 50;
+
 export type OutgoingNotification = NotificationEvent & {
   /** The same on every try, so Knock can ignore repeats. */
   idempotencyKey: string;
   recipient: { id: number; email: string };
+};
+
+/** Which bell rows to find: those whose event data has this ID. */
+export type RowSearch = {
+  /** The name of its folder in knock/workflows. */
+  workflow: string;
+  /** What the workflow's data calls the ID, like "refund_request_id". */
+  idName: string;
+  /** Cadence's own ID, without the prefix. */
+  id: number;
 };
 
 export interface KnockGateway {
@@ -26,6 +39,13 @@ export interface KnockGateway {
    * isn't tried again.
    */
   send(notification: OutgoingNotification): Promise<void>;
+  /**
+   * Finds everyone's bell rows about something, and gives their IDs in Knock.
+   * Knock can't find rows that are more than 30 days old.
+   */
+  findRows(search: RowSearch): Promise<string[]>;
+  /** Marks rows as seen and as read. They stay in the bell. */
+  markRowsAsRead(rowIds: string[]): Promise<void>;
 }
 
 /** Used when there are no Knock keys. Logging a notification accepts it. */
@@ -35,6 +55,11 @@ const logGateway: KnockGateway = {
       `[notification] type=${notification.type} to=${notification.recipient.email} ${toLogText(notification)}`
     );
   },
+  // Without Knock there are no rows.
+  async findRows() {
+    return [];
+  },
+  async markRowsAsRead() {},
 };
 
 /**
@@ -60,6 +85,24 @@ function createRealGateway(settings: NotificationSettings): KnockGateway {
     // We save each notification and retry it ourselves.
     maxRetries: 0,
   });
+
+  /**
+   * Makes one change to some rows. Knock changes a row once a second at most,
+   * and only a header says that it skipped one.
+   */
+  async function changeRows(
+    change: "markAsSeen" | "markAsRead",
+    ids: string[]
+  ) {
+    const { response } = await withTimeLimit((signal) =>
+      knock.messages.batch[change](
+        { message_ids: ids },
+        { signal }
+      ).withResponse()
+    );
+    const skipped = response.headers.get("x-ratelimited-message_ids");
+    if (skipped) throw new Error(`Knock skipped ${change} for rows ${skipped}`);
+  }
 
   return {
     async send({ idempotencyKey, recipient, ...event }) {
@@ -90,6 +133,33 @@ function createRealGateway(settings: NotificationSettings): KnockGateway {
           { idempotencyKey, signal }
         )
       );
+    },
+
+    async findRows({ workflow, idName, id }) {
+      const prefix = readKnockPrefix(settings);
+
+      return withTimeLimit(async (signal) => {
+        const rowIds: string[] = [];
+        // Gets each further page as it is needed.
+        const rows = knock.messages.list(
+          {
+            trigger_data: JSON.stringify({ [idName]: `${prefix}${id}` }),
+            source: workflow,
+            channel_id: settings.knock.feedChannelId,
+          },
+          { signal }
+        );
+        for await (const row of rows) rowIds.push(row.id);
+        return rowIds;
+      });
+    },
+
+    async markRowsAsRead(rowIds) {
+      for (let start = 0; start < rowIds.length; start += ROWS_PER_CALL) {
+        const ids = rowIds.slice(start, start + ROWS_PER_CALL);
+        await changeRows("markAsSeen", ids);
+        await changeRows("markAsRead", ids);
+      }
     },
   };
 }

@@ -17,6 +17,7 @@ import { RefundStatus, users, UserRole } from "~/db/schema";
 import { getCurrentUserId } from "~/lib/session";
 import {
   countStuckNotifications,
+  markRefundRequestAsReadInBackground,
   sendDueNotificationsInBackground,
 } from "~/lib/notifications.server";
 import { parseFormData } from "~/lib/validation";
@@ -171,6 +172,7 @@ export async function action({ request }: Route.ActionArgs) {
   }
 
   sendDueNotificationsInBackground();
+  markRefundRequestAsReadInBackground(decision.refundId);
 
   return {
     success:

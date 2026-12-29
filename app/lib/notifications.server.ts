@@ -1,6 +1,7 @@
 import {
   and,
   eq,
+  inArray,
   isNotNull,
   isNull,
   lt,
@@ -303,6 +304,7 @@ const keysBeingSent = (globalThis.notificationKeysBeingSent ??= new Set());
  */
 export async function sendDueNotifications() {
   const now = new Date();
+  deleteOutdatedNotifications();
   giveUpOnOldNotifications(now);
   deleteOldFailures(now);
 
@@ -315,6 +317,29 @@ export async function sendDueNotifications() {
 
 function timeBefore(now: Date, ms: number) {
   return new Date(now.getTime() - ms).toISOString();
+}
+
+/**
+ * Deletes what is still waiting to be sent or retried but no longer worth
+ * telling anyone: a refund request that has been decided. The student's receipt
+ * and decision are about the same request, and still go.
+ */
+function deleteOutdatedNotifications() {
+  const decidedRequests = db
+    .select({ id: refunds.id })
+    .from(refunds)
+    .where(ne(refunds.status, RefundStatus.Requested));
+
+  db.delete(pendingNotifications)
+    .where(
+      and(
+        isNull(pendingNotifications.failedAt),
+        notInArray(pendingNotifications.idempotencyKey, [...keysBeingSent]),
+        eq(pendingNotifications.type, NotificationType.RefundRequest),
+        inArray(pendingNotifications.refundId, decidedRequests)
+      )
+    )
+    .run();
 }
 
 function giveUpOnOldNotifications(now: Date) {
@@ -410,6 +435,31 @@ export function sendDueNotificationsInBackground() {
   sendDueNotifications().catch((error: unknown) => {
     console.error("[notification] Could not send due notifications:", error);
   });
+}
+
+// ─── Changing what was sent ───
+// Tried once, in the background. The event it follows stands either way.
+
+/**
+ * Marks a decided refund request as read in every admin's bell, without making
+ * the caller wait. Never throws.
+ */
+export function markRefundRequestAsReadInBackground(refundId: number) {
+  markRefundRequestAsRead(refundId).catch((error: unknown) => {
+    console.error(
+      `[notification] Could not mark refund request ${refundId} as read:`,
+      error
+    );
+  });
+}
+
+async function markRefundRequestAsRead(refundId: number) {
+  const rowIds = await knockGateway.findRows({
+    workflow: "refund-request",
+    idName: "refund_request_id",
+    id: refundId,
+  });
+  if (rowIds.length > 0) await knockGateway.markRowsAsRead(rowIds);
 }
 
 // ─── Failures ───
