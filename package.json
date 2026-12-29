@@ -20,6 +20,7 @@
     "db:migrate": "drizzle-kit migrate",
     "knock:push": "tsx --env-file=.env scripts/knock.ts push",
     "knock:promote": "tsx --env-file=.env scripts/knock.ts promote",
+    "knock:check": "tsx --env-file-if-exists=.env scripts/knock-check.ts",
     "loc": "git ls-files | grep -vE '(lock|.db|_snapshot.json)' | xargs wc -l"
   },
   "dependencies": {
