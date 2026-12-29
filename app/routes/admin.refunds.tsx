@@ -184,11 +184,13 @@ type DecisionFetcher = ReturnType<
   typeof useFetcher<{ error?: string; success?: string }>
 >;
 
+// Dates are in UTC so that the server and the browser write the same one.
 function formatDate(iso: string) {
   return new Date(iso).toLocaleDateString("en-US", {
     year: "numeric",
     month: "short",
     day: "numeric",
+    timeZone: "UTC",
   });
 }
 
@@ -232,6 +234,7 @@ function DecidedNotice({ decision }: { decision: DecidedRequest }) {
   const decidedOn = new Date(decision.decidedAt).toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
+    timeZone: "UTC",
   });
 
   return (

@@ -127,6 +127,10 @@ beforeEach(() => {
     .get().id;
 });
 
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
 describe("who can decide refund requests", () => {
   const nonAdmins = [
     {
@@ -186,6 +190,20 @@ describe("who can decide refund requests", () => {
   });
 });
 
+it("gives a request's dates in the same time zone everywhere", async () => {
+  // Still Dec 28 in Los Angeles.
+  testDb
+    .update(schema.refunds)
+    .set({ requestedAt: "2026-12-29T02:00:00.000Z" })
+    .run();
+  vi.stubEnv("TZ", "America/Los_Angeles");
+  expect(new Date("2026-12-29T02:00:00Z").getDate()).toBe(28);
+
+  expect(await readPage(adminId, "/admin/refunds")).toContain(
+    "Requested Dec 29, 2026"
+  );
+});
+
 describe("following a link to a refund request", () => {
   it("points the page at a pending request", async () => {
     const page = await follow(adminId, refundRequestPath(refundId));
@@ -238,6 +256,18 @@ describe("following a link to a refund request", () => {
       expect(await readPage(adminId, path)).toContain(
         "You declined Test User's refund request for Test Course on Dec 29. Reason: Please try module two first"
       );
+    });
+
+    it("gives the same date whatever time zone the page is drawn in", async () => {
+      // Still Dec 28 in Los Angeles.
+      vi.setSystemTime("2026-12-29T02:00:00Z");
+      vi.stubEnv("TZ", "America/Los_Angeles");
+      expect(new Date().getDate()).toBe(28);
+      await decline();
+
+      expect(
+        await readPage(otherAdminId, refundRequestPath(refundId))
+      ).toContain("on Dec 29.");
     });
 
     it("says nothing without a link", async () => {
