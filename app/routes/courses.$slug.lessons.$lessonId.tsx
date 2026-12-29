@@ -1,5 +1,11 @@
 import { useState, useEffect, useCallback } from "react";
-import { Link, useFetcher, useNavigate } from "react-router";
+import {
+  Link,
+  useFetcher,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+} from "react-router";
 import { toast } from "sonner";
 import type { Route } from "./+types/courses.$slug.lessons.$lessonId";
 import { getCurrentUserId } from "~/lib/session";
@@ -9,7 +15,17 @@ import {
   CommentThread,
   type RenderedComment,
 } from "~/components/comment-thread";
-import { MIN_COMMENT_LENGTH, MAX_COMMENT_LENGTH } from "~/lib/comments";
+import {
+  commentAnchorId,
+  getLinkedCommentId,
+  withoutLinkedCommentId,
+} from "~/lib/comment-link";
+import {
+  parseCommentBody,
+  createComment,
+  getCommentById,
+  getCourseForLesson,
+} from "~/lib/comments.server";
 import { db } from "~/db";
 import {
   categories,
@@ -42,6 +58,7 @@ import {
   Clock,
   Github,
   HelpCircle,
+  Info,
   Lock,
   MapPin,
   PlayCircle,
@@ -101,6 +118,8 @@ type ThreadComment = {
   author: CommentAuthor;
   replies: ThreadComment[];
 };
+
+type DiscussionNoticeReason = "deleted" | "no-access" | "signed-out";
 
 function getCourseBySlug(slug: string) {
   return db.select().from(courses).where(eq(courses.slug, slug)).get();
@@ -310,38 +329,6 @@ function calculateWatchProgress(
   return Math.min(Math.round((maxPosition / videoDurationSeconds) * 100), 100);
 }
 
-function getCourseForLesson(lessonId: number) {
-  return db
-    .select({
-      courseId: courses.id,
-      courseTitle: courses.title,
-      courseSlug: courses.slug,
-      instructorId: courses.instructorId,
-    })
-    .from(lessons)
-    .innerJoin(modules, eq(lessons.moduleId, modules.id))
-    .innerJoin(courses, eq(modules.courseId, courses.id))
-    .where(eq(lessons.id, lessonId))
-    .get();
-}
-
-function getCommentById(commentId: number) {
-  return db.select().from(comments).where(eq(comments.id, commentId)).get();
-}
-
-function assertValidBody(body: string) {
-  const trimmed = body.trim();
-  if (trimmed.length < MIN_COMMENT_LENGTH) {
-    throw new Error("Comment cannot be empty");
-  }
-  if (trimmed.length > MAX_COMMENT_LENGTH) {
-    throw new Error(
-      `Comment must be ${MAX_COMMENT_LENGTH} characters or fewer`
-    );
-  }
-  return trimmed;
-}
-
 function getLessonThread(lessonId: number): ThreadComment[] {
   const course = getCourseForLesson(lessonId);
   if (!course) return [];
@@ -403,41 +390,8 @@ function getLessonThread(lessonId: number): ThreadComment[] {
   return topLevel.filter((c) => !c.deleted || c.replies.length > 0);
 }
 
-function createComment(
-  userId: number,
-  lessonId: number,
-  parentId: number | null,
-  body: string
-) {
-  const trimmed = assertValidBody(body);
-
-  const course = getCourseForLesson(lessonId);
-  if (!course) {
-    throw new Error("Lesson not found");
-  }
-
-  if (parentId !== null) {
-    const parent = getCommentById(parentId);
-    if (!parent) {
-      throw new Error("Parent comment not found");
-    }
-    if (parent.lessonId !== lessonId) {
-      throw new Error("Parent comment belongs to a different lesson");
-    }
-    if (parent.parentId !== null) {
-      throw new Error("Replies can only be one level deep");
-    }
-  }
-
-  return db
-    .insert(comments)
-    .values({ userId, lessonId, parentId, body: trimmed })
-    .returning()
-    .get();
-}
-
 function updateComment(commentId: number, userId: number, body: string) {
-  const trimmed = assertValidBody(body);
+  const trimmed = parseCommentBody(body);
 
   const existing = getCommentById(commentId);
   if (!existing) {
@@ -690,6 +644,14 @@ function flattenCourseLessons(course: {
   return flat;
 }
 
+function isShowing(thread: ThreadComment[], commentId: number): boolean {
+  return thread.some(
+    (comment) =>
+      (comment.id === commentId && !comment.deleted) ||
+      isShowing(comment.replies, commentId)
+  );
+}
+
 export async function loader({ params, request }: Route.LoaderArgs) {
   const slug = params.slug;
   const lessonId = Number(params.lessonId);
@@ -773,9 +735,23 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   // Comments are confidential to the course: only people who can read the
   // lesson can read the discussion on it.
   const instructor = getUserById(course.instructorId);
-  const comments = canViewContent
-    ? await renderThread(getLessonThread(lessonId))
-    : [];
+  const thread = canViewContent ? getLessonThread(lessonId) : [];
+  const comments = await renderThread(thread);
+
+  const linkedCommentId = getLinkedCommentId(new URL(request.url).searchParams);
+  let discussionNotice: DiscussionNoticeReason | null = null;
+  // Someone blocked by country sees the Access Restricted page instead.
+  if (linkedCommentId !== null && !pppBlocked) {
+    // Decide on access before looking for the comment, so that the answer never
+    // tells people without access whether it exists.
+    if (!currentUserId) {
+      discussionNotice = "signed-out";
+    } else if (!canViewContent) {
+      discussionNotice = "no-access";
+    } else if (!isShowing(thread, linkedCommentId)) {
+      discussionNotice = "deleted";
+    }
+  }
 
   // Render lesson content from Markdown to HTML server-side
   const contentHtml =
@@ -878,6 +854,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     pppBlockedCountry,
     pppPurchaseCountry,
     comments,
+    discussionNotice,
     canViewContent,
     canModerate: access.isStaff,
     instructorName: instructor?.name ?? "your instructor",
@@ -1028,6 +1005,29 @@ function useAutoplay() {
   return [enabled, toggle] as const;
 }
 
+/**
+ * Takes the comment's ID out of the address once the linked comment is showing.
+ * Left in place, it would show "This comment was deleted." as soon as this
+ * person deleted the comment.
+ */
+function useFinishedCommentLink(isShowingDiscussion: boolean) {
+  const [searchParams] = useSearchParams();
+  const { hash } = useLocation();
+  const navigate = useNavigate();
+  const isFinished =
+    isShowingDiscussion && getLinkedCommentId(searchParams) !== null;
+
+  useEffect(() => {
+    if (!isFinished) return;
+
+    // Not setSearchParams, which would drop the anchor.
+    navigate(
+      { search: withoutLinkedCommentId(searchParams).toString(), hash },
+      { replace: true, preventScrollReset: true }
+    );
+  }, [isFinished, searchParams, hash, navigate]);
+}
+
 export default function LessonViewer({ loaderData }: Route.ComponentProps) {
   const {
     course,
@@ -1049,6 +1049,7 @@ export default function LessonViewer({ loaderData }: Route.ComponentProps) {
     pppBlockedCountry,
     pppPurchaseCountry,
     comments,
+    discussionNotice,
     canViewContent,
     canModerate,
     instructorName,
@@ -1057,6 +1058,7 @@ export default function LessonViewer({ loaderData }: Route.ComponentProps) {
   const fetcher = useFetcher({ key: `mark-complete-${lesson.id}` });
   const quizFetcher = useFetcher({ key: `quiz-${lesson.id}` });
   const navigate = useNavigate();
+  useFinishedCommentLink(canViewContent && discussionNotice === null);
 
   const isMarking =
     fetcher.state !== "idle" &&
@@ -1266,6 +1268,8 @@ export default function LessonViewer({ loaderData }: Route.ComponentProps) {
             </div>
           )}
 
+          {discussionNotice && <DiscussionNotice reason={discussionNotice} />}
+
           {/* Questions & Discussion — confidential to people with access */}
           {canViewContent && (
             <CommentThread
@@ -1326,6 +1330,30 @@ export default function LessonViewer({ loaderData }: Route.ComponentProps) {
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+const DISCUSSION_NOTICES: Record<DiscussionNoticeReason, string> = {
+  deleted: "This comment was deleted.",
+  "no-access": "You no longer have access to this discussion.",
+  "signed-out": "Sign in to see this discussion.",
+};
+
+/** Stands in for a linked comment that can't be shown. */
+function DiscussionNotice({ reason }: { reason: DiscussionNoticeReason }) {
+  const [searchParams] = useSearchParams();
+  const commentId = getLinkedCommentId(searchParams);
+
+  return (
+    <div
+      // Takes the comment's anchor, so the link scrolls here instead.
+      id={commentId === null ? undefined : commentAnchorId(commentId)}
+      role="status"
+      className="mb-8 flex scroll-mt-6 items-center gap-3 rounded-lg border bg-muted p-4 text-sm"
+    >
+      <Info className="size-4 shrink-0 text-muted-foreground" />
+      {DISCUSSION_NOTICES[reason]}
     </div>
   );
 }

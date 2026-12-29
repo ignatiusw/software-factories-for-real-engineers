@@ -7,6 +7,7 @@ import { Card, CardContent } from "~/components/ui/card";
 import { Textarea } from "~/components/ui/textarea";
 import { UserAvatar } from "~/components/user-avatar";
 import { cn, formatRelativeTime } from "~/lib/utils";
+import { commentAnchorId } from "~/lib/comment-link";
 import { MAX_COMMENT_LENGTH } from "~/lib/comments";
 
 // Bodies arrive pre-rendered from the server (renderComment), because comments
@@ -225,7 +226,10 @@ function CommentItem({
   }
 
   return (
-    <div className={cn("py-3", isReply && "border-l pl-4")}>
+    <div
+      id={commentAnchorId(comment.id)}
+      className={cn("scroll-mt-6 py-3", isReply && "border-l pl-4")}
+    >
       <div className="flex items-start gap-3">
         <UserAvatar
           name={comment.author.name}

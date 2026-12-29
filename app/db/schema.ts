@@ -37,6 +37,10 @@ export enum RefundStatus {
   Declined = "declined",
 }
 
+export enum NotificationType {
+  RefundDecision = "refund_decision",
+}
+
 export enum TeamMemberRole {
   Admin = "admin",
   Member = "member",
@@ -372,3 +376,38 @@ export const videoWatchEvents = sqliteTable("video_watch_events", {
     .notNull()
     .$defaultFn(() => new Date().toISOString()),
 });
+
+// Notifications waiting to be sent, one row per person per event. A row is
+// saved in the same transaction as the event and deleted once it is sent, so
+// this is a queue, not a history.
+export const pendingNotifications = sqliteTable(
+  "pending_notifications",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    type: text("type").notNull().$type<NotificationType>(),
+    recipientId: integer("recipient_id")
+      .notNull()
+      .references(() => users.id),
+    // What the wording needs, as it was when the event happened. The shape
+    // depends on the type: see notificationEventSchema.
+    data: text("data", { mode: "json" }).notNull(),
+    // Every try sends the same key, so a repeat is never delivered twice.
+    idempotencyKey: text("idempotency_key")
+      .notNull()
+      .unique()
+      .$defaultFn(() => crypto.randomUUID()),
+    // What the notification is about. At most one of these is set.
+    commentId: integer("comment_id").references(() => comments.id),
+    refundId: integer("refund_id").references(() => refunds.id),
+    createdAt: text("created_at")
+      .notNull()
+      .$defaultFn(() => new Date().toISOString()),
+    lastTriedAt: text("last_tried_at"),
+    nextDueAt: text("next_due_at")
+      .notNull()
+      .$defaultFn(() => new Date().toISOString()),
+    // Set when we stop trying for good.
+    failedAt: text("failed_at"),
+  },
+  (table) => [index("pending_notifications_next_due_idx").on(table.nextDueAt)]
+);

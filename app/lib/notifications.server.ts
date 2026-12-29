@@ -1,0 +1,256 @@
+import {
+  and,
+  eq,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  notInArray,
+  type SQL,
+} from "drizzle-orm";
+import { db } from "~/db";
+import {
+  NotificationType,
+  pendingNotifications,
+  RefundStatus,
+  users,
+} from "~/db/schema";
+import { knockGateway } from "~/lib/knock-gateway.server";
+import {
+  notificationEventSchema,
+  type NotificationEvent,
+} from "~/lib/notification-events";
+import { STUCK_AFTER_MINUTES } from "~/lib/notification-limits";
+import { findRefundDecision } from "~/lib/refund-decisions.server";
+import { formatPrice } from "~/lib/utils";
+
+// ─── Notifications ───
+// Each event has one function that works out who to tell and saves a row for
+// each of them. Call it inside the event's own transaction, so that both are
+// saved or neither is. Once the transaction is over, call
+// sendDueNotificationsInBackground.
+//
+// Uses positional parameters (project convention).
+
+// ─── Events ───
+
+function saveNotification(
+  recipientId: number,
+  event: NotificationEvent,
+  subject: { commentId: number } | { refundId: number }
+) {
+  db.insert(pendingNotifications)
+    .values({ recipientId, ...event, ...subject })
+    .run();
+}
+
+/**
+ * Tells the student who made a refund request that it was decided. Call after
+ * the decision is written. `accessNote` says what happens to their access.
+ */
+export function saveRefundDecisionNotification(
+  refundId: number,
+  accessNote: string
+) {
+  const decision = findRefundDecision(refundId);
+  if (!decision) {
+    throw new Error(`Refund request ${refundId} has not been decided.`);
+  }
+
+  const { status, amountRefunded } = decision;
+
+  saveNotification(
+    decision.studentId,
+    {
+      type: NotificationType.RefundDecision,
+      data: {
+        refundRequestId: refundId,
+        studentName: decision.studentName,
+        courseTitle: decision.courseTitle,
+        decision: status,
+        amountRefunded:
+          status === RefundStatus.Approved ? formatPrice(amountRefunded) : null,
+        declineReason: decision.declineReason,
+        accessNote,
+      },
+    },
+    { refundId }
+  );
+}
+
+// ─── Sending ───
+
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+
+// Knock remembers an idempotency key for 24 hours. A retry after that could
+// deliver the same notification twice.
+const GIVE_UP_AFTER_HOURS = 24;
+const GIVE_UP_AFTER_MS = GIVE_UP_AFTER_HOURS * HOUR_MS;
+const KEEP_FAILED_FOR_MS = 7 * 24 * HOUR_MS;
+
+/** How long to wait before the next try. The older it is, the longer. */
+function retryDelayMs(ageMs: number) {
+  if (ageMs < 10 * MINUTE_MS) return MINUTE_MS;
+  if (ageMs < HOUR_MS) return 5 * MINUTE_MS;
+  return 30 * MINUTE_MS;
+}
+
+declare global {
+  var notificationKeysBeingSent: Set<string> | undefined;
+}
+
+// The idempotency keys of the sends still waiting for an answer. However long
+// one takes, its row isn't sent again alongside it. Kept on globalThis because
+// a code reload in development gives this module a second copy.
+const keysBeingSent = (globalThis.notificationKeysBeingSent ??= new Set());
+
+/**
+ * Sends every notification that is due. A row is deleted once it is accepted.
+ * One that isn't is logged and tried again later, for up to 24 hours. One that
+ * is already older than that when first tried, because the server was down, gets
+ * that one try.
+ */
+export async function sendDueNotifications() {
+  const now = new Date();
+  giveUpOnOldNotifications(now);
+  deleteOldFailures(now);
+
+  // Together, so that one slow send doesn't hold up the others.
+  await Promise.all(claimDueNotifications(now).map(sendNotification));
+
+  // Again, for any whose last try just failed.
+  giveUpOnOldNotifications(new Date());
+}
+
+function timeBefore(now: Date, ms: number) {
+  return new Date(now.getTime() - ms).toISOString();
+}
+
+function giveUpOnOldNotifications(now: Date) {
+  const givenUp = db
+    .update(pendingNotifications)
+    .set({ failedAt: now.toISOString() })
+    .where(
+      and(
+        isNull(pendingNotifications.failedAt),
+        isNotNull(pendingNotifications.lastTriedAt),
+        // One still being sent may yet be accepted.
+        notInArray(pendingNotifications.idempotencyKey, [...keysBeingSent]),
+        lte(pendingNotifications.createdAt, timeBefore(now, GIVE_UP_AFTER_MS))
+      )
+    )
+    .returning()
+    .all();
+
+  for (const row of givenUp) {
+    console.error(
+      `[notification] Gave up on ${row.type} notification ${row.id} after ${GIVE_UP_AFTER_HOURS} hours.`
+    );
+  }
+}
+
+function deleteOldFailures(now: Date) {
+  db.delete(pendingNotifications)
+    .where(
+      lte(pendingNotifications.failedAt, timeBefore(now, KEEP_FAILED_FOR_MS))
+    )
+    .run();
+}
+
+/**
+ * Finds what is due and not already being sent, and books the next try in case
+ * this one fails.
+ */
+function claimDueNotifications(now: Date) {
+  const due = db
+    .select()
+    .from(pendingNotifications)
+    .where(
+      and(
+        isNull(pendingNotifications.failedAt),
+        lte(pendingNotifications.nextDueAt, now.toISOString())
+      )
+    )
+    .all()
+    .filter((row) => !keysBeingSent.has(row.idempotencyKey));
+
+  for (const row of due) {
+    const ageMs = now.getTime() - new Date(row.createdAt).getTime();
+    db.update(pendingNotifications)
+      .set({
+        lastTriedAt: now.toISOString(),
+        nextDueAt: new Date(now.getTime() + retryDelayMs(ageMs)).toISOString(),
+      })
+      .where(eq(pendingNotifications.id, row.id))
+      .run();
+  }
+
+  return due;
+}
+
+async function sendNotification(row: typeof pendingNotifications.$inferSelect) {
+  keysBeingSent.add(row.idempotencyKey);
+  try {
+    const event = notificationEventSchema.parse(row);
+    const recipient = db
+      .select({ id: users.id, email: users.email })
+      .from(users)
+      .where(eq(users.id, row.recipientId))
+      .get();
+    if (!recipient) throw new Error(`User ${row.recipientId} not found.`);
+
+    await knockGateway.send({
+      ...event,
+      idempotencyKey: row.idempotencyKey,
+      recipient,
+    });
+
+    db.delete(pendingNotifications)
+      .where(eq(pendingNotifications.id, row.id))
+      .run();
+  } catch (error) {
+    console.error(
+      `[notification] Could not send ${row.type} notification ${row.id}:`,
+      error
+    );
+  } finally {
+    keysBeingSent.delete(row.idempotencyKey);
+  }
+}
+
+/**
+ * Starts sending what is due, without making the caller wait. Never throws: the
+ * event it follows is already saved.
+ */
+export function sendDueNotificationsInBackground() {
+  sendDueNotifications().catch((error: unknown) => {
+    console.error("[notification] Could not send due notifications:", error);
+  });
+}
+
+// ─── Failures ───
+
+const STUCK_AFTER_MS = STUCK_AFTER_MINUTES * MINUTE_MS;
+
+/**
+ * Counts the notifications an admin should know about: those still being tried
+ * after STUCK_AFTER_MINUTES, and those we gave up on in the last 7 days.
+ */
+export function countStuckNotifications() {
+  const waitingTooLong = and(
+    isNull(pendingNotifications.failedAt),
+    lt(pendingNotifications.createdAt, timeBefore(new Date(), STUCK_AFTER_MS))
+  );
+  const count = (where: SQL | undefined) =>
+    db
+      .select({ id: pendingNotifications.id })
+      .from(pendingNotifications)
+      .where(where)
+      .all().length;
+
+  return {
+    waiting: count(waitingTooLong),
+    failed: count(isNotNull(pendingNotifications.failedAt)),
+  };
+}

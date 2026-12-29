@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import * as schema from "~/db/schema";
-import { setCurrentUserId } from "~/lib/session";
+import { requestAs } from "~/test/requests";
 import { createTestDb, seedBaseData } from "~/test/setup";
 
 let testDb: ReturnType<typeof createTestDb>;
@@ -105,28 +105,16 @@ function buyAtIndianDiscount() {
 
 async function routeArgs(
   userId: number | null,
-  init: { country?: string; form?: Record<string, string> } = {}
+  init: { country?: string; form?: Record<string, string>; search?: string } = {}
 ) {
-  const url = `http://localhost/courses/test-course/lessons/${lesson.id}`;
-  const headers = new Headers();
-  if (userId !== null) {
-    const setCookie = await setCurrentUserId(new Request(url), userId);
-    headers.set("Cookie", setCookie.split(";")[0]);
-  }
-  if (init.country) headers.set("CF-IPCountry", init.country);
-  const request = new Request(url, {
-    headers,
-    ...(init.form && {
-      method: "POST",
-      body: new URLSearchParams(init.form),
-    }),
-  });
+  const path = `/courses/test-course/lessons/${lesson.id}${init.search ?? ""}`;
   return {
-    request,
-    url: new URL(url),
+    ...(await requestAs(userId, path, {
+      form: init.form,
+      headers: init.country ? { "CF-IPCountry": init.country } : {},
+    })),
     params: { slug: "test-course", lessonId: String(lesson.id) },
     pattern: "/courses/:slug/lessons/:lessonId" as const,
-    context: {} as never,
   };
 }
 
@@ -211,6 +199,132 @@ describe("what the lesson page sends to someone with access", () => {
       .returning()
       .get();
     expectAllPaidContent(await load(admin.id));
+  });
+});
+
+describe("opening a comment from a link", () => {
+  function addComment(values: Partial<typeof schema.comments.$inferInsert> = {}) {
+    return testDb
+      .insert(schema.comments)
+      .values({
+        userId: base.instructor.id,
+        lessonId: lesson.id,
+        body: "A comment",
+        ...values,
+      })
+      .returning()
+      .get();
+  }
+
+  function deleteComment(id: number) {
+    testDb
+      .update(schema.comments)
+      .set({ deletedAt: "2026-01-01T00:00:00.000Z" })
+      .where(eq(schema.comments.id, id))
+      .run();
+  }
+
+  const open = async (
+    userId: number | null,
+    comment: number | string,
+    country?: string
+  ) =>
+    loader(await routeArgs(userId, { country, search: `?comment=${comment}` }));
+
+  it("says a deleted Question was deleted, and shows the rest", async () => {
+    enroll();
+    const question = addComment();
+    const other = addComment();
+    deleteComment(question.id);
+
+    expect(await open(base.user.id, question.id)).toMatchObject({
+      discussionNotice: "deleted",
+      comments: [{ id: other.id }],
+    });
+  });
+
+  it("says a deleted Reply was deleted", async () => {
+    enroll();
+    const question = addComment();
+    const reply = addComment({ parentId: question.id });
+    deleteComment(reply.id);
+
+    expect(await open(base.user.id, reply.id)).toMatchObject({
+      discussionNotice: "deleted",
+      comments: [{ id: question.id }],
+    });
+  });
+
+  it("says a deleted Question was deleted while its Replies still show", async () => {
+    enroll();
+    const question = addComment();
+    const reply = addComment({ parentId: question.id });
+    deleteComment(question.id);
+
+    expect(await open(base.user.id, question.id)).toMatchObject({
+      discussionNotice: "deleted",
+      comments: [{ id: question.id, replies: [{ id: reply.id }] }],
+    });
+    expect((await open(base.user.id, reply.id)).discussionNotice).toBeNull();
+  });
+
+  it("shows no notice for a Question or a Reply that is still there", async () => {
+    enroll();
+    const question = addComment();
+    const reply = addComment({ parentId: question.id });
+
+    expect((await open(base.user.id, question.id)).discussionNotice).toBeNull();
+    expect((await open(base.user.id, reply.id)).discussionNotice).toBeNull();
+  });
+
+  it.each([
+    ["a student without an enrollment", () => base.user.id, "no-access"],
+    ["a signed-out visitor", () => null, "signed-out"],
+  ])(
+    "gives %s one answer whether or not the comment exists",
+    async (_who, userId, discussionNotice) => {
+      const comment = addComment();
+      const whileItExists = await open(userId(), comment.id);
+      deleteComment(comment.id);
+      const onceDeleted = await open(userId(), comment.id);
+      const neverExisted = await open(userId(), 999);
+
+      expect(whileItExists).toMatchObject({ discussionNotice, comments: [] });
+      expect(onceDeleted).toEqual(whileItExists);
+      expect(neverExisted).toEqual(whileItExists);
+    }
+  );
+
+  it("leaves a student blocked by country on Access Restricted", async () => {
+    buyAtIndianDiscount();
+
+    expect(await open(base.user.id, addComment().id, "US")).toMatchObject({
+      pppBlocked: true,
+      discussionNotice: null,
+      comments: [],
+    });
+  });
+
+  it.each(["", "abc", "0", "-1", "1.5", "1e999"])(
+    "ignores the invalid ID %j",
+    async (id) => {
+      const comment = addComment();
+      expect((await open(null, id)).discussionNotice).toBeNull();
+      expect((await open(base.user.id, id)).discussionNotice).toBeNull();
+      enroll();
+      expect(await open(base.user.id, id)).toMatchObject({
+        discussionNotice: null,
+        comments: [{ id: comment.id }],
+      });
+    }
+  );
+
+  it("shows no notice to anyone who didn't follow a link", async () => {
+    deleteComment(addComment().id);
+    expect((await load(null)).discussionNotice).toBeNull();
+    expect((await load(base.user.id)).discussionNotice).toBeNull();
+    enroll();
+    expect((await load(base.user.id)).discussionNotice).toBeNull();
   });
 });
 
