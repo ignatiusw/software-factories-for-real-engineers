@@ -21,7 +21,7 @@ import {
   withoutLinkedCommentId,
 } from "~/lib/comment-link";
 import {
-  assertValidBody,
+  parseCommentBody,
   createComment,
   getCommentById,
   getCourseForLesson,
@@ -391,7 +391,7 @@ function getLessonThread(lessonId: number): ThreadComment[] {
 }
 
 function updateComment(commentId: number, userId: number, body: string) {
-  const trimmed = assertValidBody(body);
+  const trimmed = parseCommentBody(body);
 
   const existing = getCommentById(commentId);
   if (!existing) {
