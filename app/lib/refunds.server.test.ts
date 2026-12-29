@@ -13,7 +13,6 @@ vi.mock("~/db", () => ({
 
 import {
   approveRefundRequest,
-  buildRefundDecisionEmail,
   declineRefundRequest,
   findIndividualPurchase,
   getRefundBlock,
@@ -400,35 +399,5 @@ describe("findIndividualPurchase", () => {
     expect(findIndividualPurchase(base.user.id, base.course.id)?.id).toBe(
       current.id
     );
-  });
-});
-
-describe("buildRefundDecisionEmail", () => {
-  it("states the amount and that access has ended", () => {
-    const refundId = requestRefund(buy(base.user.id).id);
-    expect(buildRefundDecisionEmail(refundId)).toBeNull();
-
-    approveRefundRequest(refundId, adminId, 5000);
-    const email = buildRefundDecisionEmail(refundId);
-    expect(email?.body).toContain("$50.00");
-    expect(email?.body).toContain("access to the course has now ended");
-  });
-
-  it("gives the reason for a decline", () => {
-    const refundId = requestRefund(buy(base.user.id).id);
-    declineRefundRequest(refundId, adminId, "Please try module two first");
-
-    const email = buildRefundDecisionEmail(refundId);
-    expect(email?.body).toContain("Please try module two first");
-    expect(email?.body).toContain("has not changed");
-  });
-
-  it("talks about seats, not the buyer's access, when a team purchase is declined", () => {
-    const refundId = requestRefund(buySeats(base.user.id, 2).purchase.id);
-    declineRefundRequest(refundId, adminId, "Please try module two first");
-
-    const email = buildRefundDecisionEmail(refundId);
-    expect(email?.body).toContain("The seats you bought and their coupons have not changed.");
-    expect(email?.body).not.toContain("Your access");
   });
 });

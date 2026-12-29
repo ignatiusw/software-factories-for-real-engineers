@@ -63,8 +63,10 @@ function makeRandom(seed: number): () => number {
 async function seed() {
   console.log("Seeding database...");
 
-  // Drop and recreate tables for a clean seed
+  // Drop and recreate tables for a clean seed. pending_notifications is left
+  // empty on purpose: the app would send whatever is in it.
   sqlite.exec(`
+    DROP TABLE IF EXISTS pending_notifications;
     DROP TABLE IF EXISTS comments;
     DROP TABLE IF EXISTS course_ratings;
     DROP TABLE IF EXISTS video_watch_events;

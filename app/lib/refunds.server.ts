@@ -24,6 +24,7 @@ import {
   LessonProgressStatus,
   RefundStatus,
 } from "~/db/schema";
+import { saveRefundDecisionNotification } from "~/lib/notifications.server";
 import { formatPrice } from "~/lib/utils";
 
 // ─── Refunds ───
@@ -396,9 +397,29 @@ function findDecidableRequest(
   return { ok: true, purchase: row.purchase };
 }
 
+/** What a decision does to the student's access, in words for the student. */
+function describeAccessAfter(
+  decision: RefundStatus.Approved | RefundStatus.Declined,
+  terms: RefundTerms
+): string {
+  const approved = decision === RefundStatus.Approved;
+
+  if (terms.isTeamPurchase) {
+    // The buyer may have no access of their own to talk about.
+    return approved
+      ? "The coupons for its unclaimed seats no longer work. Anyone who already claimed a seat keeps their access."
+      : "The seats you bought and their coupons have not changed.";
+  }
+
+  return approved && terms.endsEnrollment
+    ? "Your access to the course has now ended."
+    : "Your access to the course has not changed.";
+}
+
 /**
  * Approves a pending request for `amount` cents and ends the access it paid
- * for. Callers must already have checked that `adminId` is an admin.
+ * for. Callers must already have checked that `adminId` is an admin, and must
+ * call sendDueNotificationsInBackground afterwards to tell the student.
  */
 export function approveRefundRequest(
   refundId: number,
@@ -477,13 +498,21 @@ export function approveRefundRequest(
           .run();
       }
 
+      saveRefundDecisionNotification(
+        refundId,
+        describeAccessAfter(RefundStatus.Approved, terms)
+      );
+
       return { ok: true };
     },
     { behavior: "immediate" }
   );
 }
 
-/** Declines a pending request. Access and coupons are left as they are. */
+/**
+ * Declines a pending request. Access and coupons are left as they are. Callers
+ * must do the same as for approveRefundRequest.
+ */
 export function declineRefundRequest(
   refundId: number,
   adminId: number,
@@ -504,64 +533,16 @@ export function declineRefundRequest(
         .where(eq(refunds.id, refundId))
         .run();
 
+      saveRefundDecisionNotification(
+        refundId,
+        describeAccessAfter(
+          RefundStatus.Declined,
+          getRefundTerms(request.purchase)
+        )
+      );
+
       return { ok: true };
     },
     { behavior: "immediate" }
   );
-}
-
-/**
- * The email promised when the request was made. There is no mail transport
- * wired up yet, so callers log it.
- */
-export function buildRefundDecisionEmail(refundId: number) {
-  const row = db
-    .select({
-      status: refunds.status,
-      amountRefunded: refunds.amountRefunded,
-      declineReason: refunds.declineReason,
-      purchase: purchases,
-      studentName: users.name,
-      studentEmail: users.email,
-      courseTitle: courses.title,
-    })
-    .from(refunds)
-    .innerJoin(purchases, eq(refunds.purchaseId, purchases.id))
-    .innerJoin(users, eq(purchases.userId, users.id))
-    .innerJoin(courses, eq(purchases.courseId, courses.id))
-    .where(eq(refunds.id, refundId))
-    .get();
-
-  if (!row || row.status === RefundStatus.Requested) return null;
-
-  const approved = row.status === RefundStatus.Approved;
-  const terms = getRefundTerms(row.purchase);
-
-  let accessNote = "Your access to the course has not changed.";
-  if (approved && terms.isTeamPurchase) {
-    accessNote =
-      "The coupons for its unclaimed seats no longer work. Anyone who already claimed a seat keeps their access.";
-  } else if (terms.isTeamPurchase) {
-    // The buyer may have no access of their own to talk about.
-    accessNote = "The seats you bought and their coupons have not changed.";
-  } else if (approved && terms.endsEnrollment) {
-    accessNote = "Your access to the course has now ended.";
-  }
-
-  return {
-    to: row.studentEmail,
-    subject: `Refund request ${row.status} — ${row.courseTitle}`,
-    body: [
-      `Hi ${row.studentName},`,
-      "",
-      approved
-        ? `We have approved your refund request for "${row.courseTitle}". Your refund is ${formatPrice(row.amountRefunded)}.`
-        : `We have declined your refund request for "${row.courseTitle}".`,
-      ...(row.declineReason ? ["", `Reason: ${row.declineReason}`] : []),
-      "",
-      accessNote,
-      "",
-      "— The Cadence team",
-    ].join("\n"),
-  };
 }
