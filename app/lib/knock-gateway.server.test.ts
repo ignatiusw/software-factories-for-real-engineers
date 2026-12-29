@@ -369,3 +369,91 @@ describe("finding and changing bell rows", () => {
     expect(knock.requests).toEqual([]);
   });
 });
+
+describe("email choices", () => {
+  const MAYA = `${TEST_PREFIX}12`;
+  const allOn = {
+    [NotificationType.NewReply]: true,
+    [NotificationType.NewQuestion]: true,
+    [NotificationType.RefundRequest]: true,
+  };
+  const emailOff = { channel_types: { email: false } };
+
+  beforeEach(() => seedKnockPrefix(testDb));
+
+  it("are all on for someone Knock has never seen, without adding them", async () => {
+    expect(await createKnockGateway(ALL_SETTINGS).getEmailChoices(12)).toEqual(
+      allOn
+    );
+    expect(knock.choices.size).toBe(0);
+  });
+
+  it("are on unless Knock says the email is off", async () => {
+    knock.choices.set(MAYA, {
+      "new-reply": emailOff,
+      // About the bell, not the email.
+      "new-question": { channel_types: { in_app_feed: false } },
+      "refund-request": false,
+    });
+
+    expect(await createKnockGateway(ALL_SETTINGS).getEmailChoices(12)).toEqual({
+      [NotificationType.NewReply]: false,
+      [NotificationType.NewQuestion]: true,
+      [NotificationType.RefundRequest]: false,
+    });
+  });
+
+  it("change one at a time, by email only, and can change back", async () => {
+    const gateway = createKnockGateway(ALL_SETTINGS);
+    knock.choices.set(MAYA, { "refund-request": emailOff });
+
+    await gateway.setEmailChoice(12, NotificationType.NewReply, false);
+
+    expect(knock.choices.get(MAYA)).toEqual({
+      "refund-request": emailOff,
+      "new-reply": emailOff,
+    });
+
+    await gateway.setEmailChoice(12, NotificationType.RefundRequest, true);
+
+    expect(await gateway.getEmailChoices(12)).toEqual({
+      ...allOn,
+      [NotificationType.NewReply]: false,
+    });
+  });
+
+  it("can be changed by someone Knock has never seen", async () => {
+    const gateway = createKnockGateway(ALL_SETTINGS);
+
+    await gateway.setEmailChoice(12, NotificationType.NewReply, false);
+
+    expect(await gateway.getEmailChoices(12)).toEqual({
+      ...allOn,
+      [NotificationType.NewReply]: false,
+    });
+  });
+
+  it("fail after one request when Knock refuses", async () => {
+    knock.behavior = "fail";
+    const gateway = createKnockGateway(ALL_SETTINGS);
+
+    await expect(gateway.getEmailChoices(12)).rejects.toThrow();
+    expect(knock.requests).toHaveLength(1);
+
+    await expect(
+      gateway.setEmailChoice(12, NotificationType.NewReply, false)
+    ).rejects.toThrow();
+    expect(knock.requests).toHaveLength(2);
+  });
+
+  it("are all on without Knock keys, and changing one only logs it", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const gateway = createKnockGateway({ NODE_ENV: "development" });
+
+    await gateway.setEmailChoice(12, NotificationType.NewReply, false);
+
+    expect(log).toHaveBeenCalledOnce();
+    expect(await gateway.getEmailChoices(12)).toEqual(allOn);
+    expect(knock.requests).toEqual([]);
+  });
+});

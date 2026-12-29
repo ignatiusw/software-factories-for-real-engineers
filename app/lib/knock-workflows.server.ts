@@ -1,4 +1,5 @@
 import { NotificationType } from "~/db/schema";
+import type { OptionalEmailType } from "~/lib/email-choices";
 import {
   newQuestionLog,
   newQuestionMessage,
@@ -72,6 +73,16 @@ export function toKnockMessage(
       return newReplyMessage(event.data, context);
   }
 }
+
+/**
+ * The workflow of each email that people can turn off. Knock keeps their
+ * choices by workflow.
+ */
+export const OPTIONAL_EMAIL_WORKFLOWS: Record<OptionalEmailType, string> = {
+  [NotificationType.NewReply]: "new-reply",
+  [NotificationType.NewQuestion]: "new-question",
+  [NotificationType.RefundRequest]: "refund-request",
+};
 
 /** What the server log shows instead when there are no Knock keys. */
 export function toLogText(event: NotificationEvent): string {

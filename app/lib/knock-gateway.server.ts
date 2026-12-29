@@ -1,6 +1,12 @@
-import Knock, { signUserToken } from "@knocklabs/node";
+import Knock, { NotFoundError, signUserToken } from "@knocklabs/node";
+import { NotificationType } from "~/db/schema";
+import type { EmailChoices, OptionalEmailType } from "~/lib/email-choices";
 import { readKnockPrefix } from "~/lib/knock-prefix.server";
-import { toKnockMessage, toLogText } from "~/lib/knock-workflows.server";
+import {
+  OPTIONAL_EMAIL_WORKFLOWS,
+  toKnockMessage,
+  toLogText,
+} from "~/lib/knock-workflows.server";
 import type { NotificationEvent } from "~/lib/notification-events";
 import {
   readNotificationSettings,
@@ -16,6 +22,9 @@ const FEED_TOKEN_SECONDS = 60 * 60;
 
 /** Knock doesn't say how many rows one call may change. This many is safe. */
 const ROWS_PER_CALL = 50;
+
+/** The one Knock uses when it sends a notification. */
+const PREFERENCE_SET = "default";
 
 export type OutgoingNotification = NotificationEvent & {
   /** The same on every try, so Knock can ignore repeats. */
@@ -77,6 +86,30 @@ export interface KnockGateway {
    * nothing to an email already sent, or to bell rows.
    */
   cancelEmails(cancellation: EmailCancellation): Promise<void>;
+  /**
+   * Which emails this person gets. All of them, if Knock has never seen them.
+   * Doesn't check whether each type is one they could be sent.
+   */
+  getEmailChoices(userId: number): Promise<EmailChoices>;
+  /** Turns one type of email on or off, and leaves the others alone. */
+  setEmailChoice(
+    userId: number,
+    type: OptionalEmailType,
+    on: boolean
+  ): Promise<void>;
+}
+
+/** Turns what is saved for each workflow into choices. Not saved means on. */
+function toEmailChoices(
+  isOn: (workflow: string) => boolean | undefined
+): EmailChoices {
+  const choice = (type: OptionalEmailType) =>
+    isOn(OPTIONAL_EMAIL_WORKFLOWS[type]) ?? true;
+  return {
+    [NotificationType.NewReply]: choice(NotificationType.NewReply),
+    [NotificationType.NewQuestion]: choice(NotificationType.NewQuestion),
+    [NotificationType.RefundRequest]: choice(NotificationType.RefundRequest),
+  };
 }
 
 /** Used when there are no Knock keys. Logging a notification accepts it. */
@@ -94,6 +127,14 @@ const logGateway: KnockGateway = {
     return [];
   },
   async markRowsAsRead() {},
+  async getEmailChoices() {
+    return toEmailChoices(() => undefined);
+  },
+  async setEmailChoice(userId, type, on) {
+    console.log(
+      `[email choice] user=${userId} type=${type} on=${on}. Not saved, because there are no Knock keys.`
+    );
+  },
   async archiveRows() {},
   async cancelEmails() {},
 };
@@ -217,6 +258,63 @@ function createRealGateway(settings: NotificationSettings): KnockGateway {
         await changeRows("markAsSeen", ids);
         await changeRows("markAsRead", ids);
       }
+    },
+
+    async getEmailChoices(userId) {
+      const knockUserId = `${readKnockPrefix(settings)}${userId}`;
+      try {
+        const { workflows } = await withTimeLimit((signal) =>
+          knock.users.getPreferences(
+            knockUserId,
+            PREFERENCE_SET,
+            {},
+            { signal }
+          )
+        );
+        return toEmailChoices((workflow) => {
+          const saved = workflows?.[workflow];
+          if (typeof saved === "boolean") return saved;
+          const email = saved?.channel_types?.email;
+          return typeof email === "boolean" ? email : undefined;
+        });
+      } catch (error) {
+        // Knock first hears of someone when they are sent something.
+        if (error instanceof NotFoundError) {
+          return toEmailChoices(() => undefined);
+        }
+        throw error;
+      }
+    },
+
+    async setEmailChoice(userId, type, on) {
+      const knockUserId = `${readKnockPrefix(settings)}${userId}`;
+
+      await withTimeLimit(async (signal) => {
+        const save = () =>
+          knock.users.setPreferences(
+            knockUserId,
+            PREFERENCE_SET,
+            {
+              // Without this, Knock forgets every other choice.
+              __persistence_strategy__: "merge",
+              workflows: {
+                // Only the email, so that the bell still gets a row.
+                [OPTIONAL_EMAIL_WORKFLOWS[type]]: {
+                  channel_types: { email: on },
+                },
+              },
+            },
+            { signal }
+          );
+        try {
+          await save();
+        } catch (error) {
+          if (!(error instanceof NotFoundError)) throw error;
+          // Knock has never seen them. `send` adds their address when needed.
+          await knock.users.update(knockUserId, {}, { signal });
+          await save();
+        }
+      });
     },
 
     async archiveRows(rowIds) {

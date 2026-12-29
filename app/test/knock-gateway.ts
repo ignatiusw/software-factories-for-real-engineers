@@ -1,3 +1,5 @@
+import { NotificationType } from "~/db/schema";
+import type { EmailChoices, OptionalEmailType } from "~/lib/email-choices";
 import type {
   EmailCancellation,
   KnockGateway,
@@ -32,6 +34,14 @@ export function createTestKnockGateway() {
     gateway.rowCalls++;
     if (gateway.rowBehavior === "fail") throw new Error("Knock is down");
     if (gateway.rowBehavior === "hang") await new Promise<never>(() => {});
+  }
+
+  const turnedOff = new Set<string>();
+
+  /** Every call about email choices starts here. */
+  async function callAboutChoices() {
+    if (gateway.choiceBehavior === "fail") throw new Error("Knock is down");
+    if (gateway.choiceBehavior === "hang") await new Promise<never>(() => {});
   }
 
   const gateway = {
@@ -71,6 +81,23 @@ export function createTestKnockGateway() {
         if (rowIds.includes(row.id))
           Object.assign(row, { seen: true, read: true });
       }
+    },
+    /** How reading and changing email choices goes. */
+    choiceBehavior: "accept" as "accept" | "fail" | "hang",
+    async getEmailChoices(userId: number): Promise<EmailChoices> {
+      await callAboutChoices();
+      const isOn = (type: OptionalEmailType) =>
+        !turnedOff.has(`${userId} ${type}`);
+      return {
+        [NotificationType.NewReply]: isOn(NotificationType.NewReply),
+        [NotificationType.NewQuestion]: isOn(NotificationType.NewQuestion),
+        [NotificationType.RefundRequest]: isOn(NotificationType.RefundRequest),
+      };
+    },
+    async setEmailChoice(userId: number, type: OptionalEmailType, on: boolean) {
+      await callAboutChoices();
+      if (on) turnedOff.delete(`${userId} ${type}`);
+      else turnedOff.add(`${userId} ${type}`);
     },
     async archiveRows(rowIds: string[]) {
       await callAboutRows();

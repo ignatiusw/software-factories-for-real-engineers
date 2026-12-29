@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NotificationType } from "~/db/schema";
+import { OPTIONAL_EMAIL_WORKFLOWS } from "~/lib/knock-workflows.server";
 import { seedKnockPrefix } from "~/test/fake-knock";
 import {
   readWorkflow,
@@ -40,6 +41,18 @@ it("has a workflow in knock/ for each type, and no others", async () => {
   );
 
   expect(workflowKeys()).toEqual(sent.sort());
+});
+
+it("lets people turn off the emails that Settings offers, and no others", async () => {
+  const canTurnOff: Record<string, string> = {};
+  for (const type of Object.values(NotificationType)) {
+    const { workflow } = await sendToKnock(NOTIFICATION_EXAMPLES[type][0]);
+    const { settings, steps } = readWorkflow(workflow);
+    const hasEmail = steps.some((step) => step.template?.subject);
+    if (hasEmail && !settings.override_preferences) canTurnOff[type] = workflow;
+  }
+
+  expect(OPTIONAL_EMAIL_WORKFLOWS).toEqual(canTurnOff);
 });
 
 const cases = Object.values(NOTIFICATION_EXAMPLES).flatMap((examples) =>
