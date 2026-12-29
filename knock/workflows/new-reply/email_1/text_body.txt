@@ -16,4 +16,5 @@ View reply: {{ activities[0].comment_url }}
 
 You're getting this because you commented in this thread. Replies to this email aren't posted to the thread.
 
+Turn off reply emails: {{ data.turn_off_url }}
 Email settings: {{ data.settings_url }}

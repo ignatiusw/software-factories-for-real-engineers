@@ -1,3 +1,4 @@
+import { NotificationType } from "~/db/schema";
 import { commentMessage } from "~/lib/knock-workflows/comment-data.server";
 import type { KnockContext, KnockMessage } from "~/lib/knock-workflows.server";
 import type { CommentNotificationData } from "~/lib/notification-events";
@@ -6,7 +7,7 @@ export function newQuestionMessage(
   data: CommentNotificationData,
   context: KnockContext
 ): KnockMessage {
-  const message = commentMessage(data, context);
+  const message = commentMessage(NotificationType.NewQuestion, data, context);
   return {
     ...message,
     workflow: "new-question",

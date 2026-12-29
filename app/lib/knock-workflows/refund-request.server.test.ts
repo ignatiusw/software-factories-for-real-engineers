@@ -2,7 +2,12 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NotificationType } from "~/db/schema";
 import type { NotificationEvent } from "~/lib/notification-events";
 import { seedKnockPrefix } from "~/test/fake-knock";
-import { readWorkflow, renderWorkflow, sendToKnock } from "~/test/knock-files";
+import {
+  readWorkflow,
+  renderWorkflow,
+  sendToKnock,
+  withoutLink,
+} from "~/test/knock-files";
 import { createTestDb } from "~/test/setup";
 
 let testDb: ReturnType<typeof createTestDb>;
@@ -44,13 +49,15 @@ it("emails who asked, the course and the most that can be refunded", async () =>
   const { email } = await render();
 
   expect(email.subject).toBe("New refund request from Maya for Q&A in Node.js");
-  expect(email.text?.trim()).toBe(`Cadence
+  expect(withoutLink(email.text)).toBe(`Cadence
 
 Maya has asked for a refund for Q&A in Node.js. The most that can be refunded is $49.00.
 
 Review request: https://cadence.test/admin/refunds?request=7
 
 You're getting this because you're a Cadence admin.
+
+Turn off refund request emails: <link>
 Email settings: https://cadence.test/settings`);
   expect(email.html).toContain(
     "<strong>Maya</strong> has asked for a refund for <strong>Q&#38;A in Node.js</strong>. The most that can be refunded is $49.00."

@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NotificationType } from "~/db/schema";
 import { OPTIONAL_EMAIL_WORKFLOWS } from "~/lib/knock-workflows.server";
-import { seedKnockPrefix } from "~/test/fake-knock";
+import { readNotificationSettings } from "~/lib/notification-settings.server";
+import { createTurnOffLinks } from "~/lib/turn-off-links.server";
+import { ALL_SETTINGS, seedKnockPrefix } from "~/test/fake-knock";
 import {
   readWorkflow,
   renderWorkflow,
@@ -14,6 +16,8 @@ import { createTestDb } from "~/test/setup";
 // Checks that every type fits its files in knock/workflows. Add examples of a
 // new type to ~/test/notification-examples, and test its wording in a file of
 // its own, next to its code in ./knock-workflows.
+
+const settings = readNotificationSettings(ALL_SETTINGS);
 
 let testDb: ReturnType<typeof createTestDb>;
 
@@ -54,6 +58,12 @@ it("lets people turn off the emails that Settings offers, and no others", async 
 
   expect(OPTIONAL_EMAIL_WORKFLOWS).toEqual(canTurnOff);
 });
+
+const TURN_OFF_LABELS: Partial<Record<NotificationType, string>> = {
+  [NotificationType.NewReply]: "Turn off reply emails",
+  [NotificationType.NewQuestion]: "Turn off question emails",
+  [NotificationType.RefundRequest]: "Turn off refund request emails",
+};
 
 const cases = Object.values(NOTIFICATION_EXAMPLES).flatMap((examples) =>
   examples.map((event, index) => ({ type: event.type, index, event }))
@@ -96,6 +106,47 @@ describe.each(cases)("$type, example $index", ({ event }) => {
       }
     }
   );
+
+  const label = TURN_OFF_LABELS[event.type];
+
+  if (label)
+    it("has a link that turns off this email", async () => {
+      const { workflow, data } = await sendToKnock(event);
+      const url = String(data.turn_off_url);
+
+      // It names the recipient, not whoever caused the event.
+      const token = url.replace("https://cadence.test/turn-off-emails/", "");
+      expect(createTurnOffLinks(settings).read(token)).toEqual({
+        userId: 1,
+        type: event.type,
+      });
+      // Knock may cut anything over 256 characters. This leaves room for a long
+      // web address and a big user ID.
+      expect(url.length).toBeLessThan(120);
+
+      for (const events of [[data], [data, data]]) {
+        const email = renderWorkflow(workflow, events).at(-1);
+        expect(email?.html).toContain(`<a href="${url}">${label}</a>`);
+        expect(email?.text).toContain(`${label}: ${url}\n`);
+        // https://www.rfc-editor.org/rfc/rfc8058#section-8.1
+        expect(JSON.parse(String(email?.overrides.json_overrides))).toEqual({
+          headers: {
+            "List-Unsubscribe": `<${url}>`,
+            "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+          },
+        });
+      }
+    });
+  else
+    it("has no link or button to turn it off", async () => {
+      const { workflow, data } = await sendToKnock(event);
+
+      expect(JSON.stringify(data)).not.toContain("turn-off-emails");
+      for (const step of renderWorkflow(workflow, [data])) {
+        expect(step.overrides).not.toHaveProperty("json_overrides");
+        expect(`${step.html}${step.text}`).not.toMatch(/turn off/i);
+      }
+    });
 
   it("sends its email from Cadence, with a plain-text version", async () => {
     const { workflow, data } = await sendToKnock(event);

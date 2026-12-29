@@ -1,6 +1,10 @@
 import Knock, { NotFoundError, signUserToken } from "@knocklabs/node";
 import { NotificationType } from "~/db/schema";
-import type { EmailChoices, OptionalEmailType } from "~/lib/email-choices";
+import {
+  OPTIONAL_EMAIL_TYPES,
+  type EmailChoices,
+  type OptionalEmailType,
+} from "~/lib/email-choices";
 import { readKnockPrefix } from "~/lib/knock-prefix.server";
 import {
   OPTIONAL_EMAIL_WORKFLOWS,
@@ -12,6 +16,7 @@ import {
   readNotificationSettings,
   type NotificationSettings,
 } from "~/lib/notification-settings.server";
+import { createTurnOffLinks } from "~/lib/turn-off-links.server";
 
 // ─── Knock gateway ───
 // The only server code that talks to Knock. Tests swap `knockGateway` for the
@@ -112,11 +117,18 @@ function toEmailChoices(
   };
 }
 
+const noKeysLinks = createTurnOffLinks(null);
+
 /** Used when there are no Knock keys. Logging a notification accepts it. */
 const logGateway: KnockGateway = {
   async send(notification) {
+    const { type, recipient } = notification;
+    const optionalType = OPTIONAL_EMAIL_TYPES.find((one) => one === type);
+    const turnOffLine = optionalType
+      ? `\nTurn off these emails: ${noKeysLinks.pathFor(recipient.id, optionalType)}`
+      : "";
     console.log(
-      `[notification] type=${notification.type} to=${notification.recipient.email} ${toLogText(notification)}`
+      `[notification] type=${type} to=${recipient.email} ${toLogText(notification)}${turnOffLine}`
     );
   },
   async getFeedAccess() {
@@ -165,6 +177,8 @@ function splitForCalls(rowIds: string[]) {
 }
 
 function createRealGateway(settings: NotificationSettings): KnockGateway {
+  const turnOffLinks = createTurnOffLinks(settings);
+  const urlFor = (path: string) => new URL(path, settings.appUrl).href;
   const knock = new Knock({
     apiKey: settings.knock.secretKey,
     timeout: TIMEOUT_MS,
@@ -196,7 +210,9 @@ function createRealGateway(settings: NotificationSettings): KnockGateway {
       const idFor = (id: number) => `${prefix}${id}`;
       const { workflow, data, cancellationKey } = toKnockMessage(event, {
         idFor,
-        urlFor: (path) => new URL(path, settings.appUrl).href,
+        urlFor,
+        turnOffUrlFor: (type) =>
+          urlFor(turnOffLinks.pathFor(recipient.id, type)),
       });
 
       await withTimeLimit((signal) =>

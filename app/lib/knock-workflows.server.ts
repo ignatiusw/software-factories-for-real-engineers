@@ -36,6 +36,11 @@ export type KnockContext = {
   idFor: (id: number) => string;
   /** Adds Cadence's public web address to a path. */
   urlFor: (path: string) => string;
+  /**
+   * A link that turns off this type for the recipient, without signing in. It
+   * goes in their own feed, so it must never name anyone else.
+   */
+  turnOffUrlFor: (type: OptionalEmailType) => string;
 };
 
 export type KnockMessage = {

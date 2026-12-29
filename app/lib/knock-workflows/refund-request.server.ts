@@ -1,4 +1,4 @@
-import type { NotificationType } from "~/db/schema";
+import { NotificationType } from "~/db/schema";
 import { oneLine, toSafeHtml } from "~/lib/knock-text";
 import type { KnockContext, KnockMessage } from "~/lib/knock-workflows.server";
 import type { NotificationEventData } from "~/lib/notification-events";
@@ -6,7 +6,7 @@ import { refundRequestPath } from "~/lib/refund-links";
 
 export function refundRequestMessage(
   data: NotificationEventData<NotificationType.RefundRequest>,
-  { idFor, urlFor }: KnockContext
+  { idFor, urlFor, turnOffUrlFor }: KnockContext
 ): KnockMessage {
   const studentName = oneLine(data.studentName);
   const courseTitle = oneLine(data.courseTitle);
@@ -22,6 +22,7 @@ export function refundRequestMessage(
       max_refund: data.maxRefund,
       request_url: urlFor(refundRequestPath(data.refundRequestId)),
       settings_url: urlFor("/settings"),
+      turn_off_url: turnOffUrlFor(NotificationType.RefundRequest),
     },
   };
 }
