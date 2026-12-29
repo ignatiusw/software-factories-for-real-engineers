@@ -32,7 +32,10 @@ import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Textarea } from "~/components/ui/textarea";
-import { parseLinkedRefundId, withoutLinkedRefundId } from "~/lib/refund-links";
+import {
+  getLinkedRefundRequestId,
+  withoutLinkedRefundRequestId,
+} from "~/lib/refund-links";
 import { cn, formatDuration, formatPrice } from "~/lib/utils";
 
 const decisionSchema = z.discriminatedUnion("intent", [
@@ -106,7 +109,7 @@ function describeLinkedRequest(
 export async function loader({ request, url }: Route.LoaderArgs) {
   const adminId = await requireAdminId(request);
   const pending = listPendingRefundRequests();
-  const linkedId = parseLinkedRefundId(url.searchParams);
+  const linkedId = getLinkedRefundRequestId(url.searchParams);
 
   return {
     stuckNotifications: countStuckNotifications(),
@@ -215,7 +218,7 @@ function useHighlightedRequest(linkedPendingId: number | null) {
 
     // The link has done its job. Left in place, it would show the "You
     // approved" notice as soon as this admin decided the request.
-    setSearchParams(withoutLinkedRefundId, {
+    setSearchParams(withoutLinkedRefundRequestId, {
       replace: true,
       preventScrollReset: true,
     });

@@ -1,12 +1,8 @@
-import { z } from "zod";
+import { getIdParam, withoutParam } from "~/lib/link-params";
 
 // A link to a comment carries the comment's ID twice. Browsers never send the
 // "#" part to the server, so the search parameter is what lets the lesson page
 // choose a notice; the anchor is what scrolls to the comment.
-
-const linkedCommentSchema = z.object({
-  comment: z.coerce.number().int().positive(),
-});
 
 /** Path from the site root. Emails need the public address in front. */
 export function commentPath({
@@ -28,8 +24,10 @@ export function commentAnchorId(commentId: number) {
 
 /** The comment a visitor followed a link to. Null without a valid ID. */
 export function getLinkedCommentId(searchParams: URLSearchParams) {
-  const parsed = linkedCommentSchema.safeParse(
-    Object.fromEntries(searchParams)
-  );
-  return parsed.success ? parsed.data.comment : null;
+  return getIdParam(searchParams, "comment");
+}
+
+/** The same search parameters with the link's own one taken out. */
+export function withoutLinkedCommentId(searchParams: URLSearchParams) {
+  return withoutParam(searchParams, "comment");
 }
