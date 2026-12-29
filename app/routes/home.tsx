@@ -7,6 +7,7 @@ import { CourseStatus } from "~/db/schema";
 import { BookOpen, GraduationCap, Users, ArrowRight, User, Moon, Sun } from "lucide-react";
 import { CourseImage } from "~/components/course-image";
 import { DevUI } from "~/components/dev-ui";
+import { NotificationBell } from "~/components/notification-bell";
 import { getCurrentUserId, getDevCountry } from "~/lib/session";
 import { getCountryTierInfo, COUNTRIES } from "~/lib/ppp";
 import { eq, like, and, or, sql } from "drizzle-orm";
@@ -159,9 +160,12 @@ export default function Home({ loaderData }: Route.ComponentProps) {
     <div className="min-h-screen bg-background">
       <header className="border-b border-border">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-6">
-          <Link to="/" className="text-xl font-bold tracking-tight">
-            Cadence
-          </Link>
+          <div className="flex items-center gap-3">
+            <Link to="/" className="text-xl font-bold tracking-tight">
+              Cadence
+            </Link>
+            {currentUser && <NotificationBell userId={currentUser.id} />}
+          </div>
           <nav className="flex items-center gap-6">
             <Link
               to="/courses"

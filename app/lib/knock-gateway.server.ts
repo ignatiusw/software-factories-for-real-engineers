@@ -1,4 +1,4 @@
-import Knock from "@knocklabs/node";
+import Knock, { signUserToken } from "@knocklabs/node";
 import { readKnockPrefix } from "~/lib/knock-prefix.server";
 import { toKnockMessage, toLogText } from "~/lib/knock-workflows.server";
 import type { NotificationEvent } from "~/lib/notification-events";
@@ -12,6 +12,7 @@ import {
 // stand-in in ~/test/knock-gateway.
 
 const TIMEOUT_MS = 10_000;
+const FEED_TOKEN_SECONDS = 60 * 60;
 
 /** Knock doesn't say how many rows one call may change. This many is safe. */
 const ROWS_PER_CALL = 50;
@@ -20,6 +21,16 @@ export type OutgoingNotification = NotificationEvent & {
   /** The same on every try, so Knock can ignore repeats. */
   idempotencyKey: string;
   recipient: { id: number; email: string };
+};
+
+/** What the bell needs to show one person's feed. All of it is sent to them. */
+export type FeedAccess = {
+  /** Their ID in Knock, with this database's prefix. */
+  knockUserId: string;
+  /** Lets them read that feed, and no other, for an hour. */
+  token: string;
+  publicKey: string;
+  feedChannelId: string;
 };
 
 /** Which bell rows to find: those whose event data has this ID. */
@@ -40,6 +51,11 @@ export interface KnockGateway {
    */
   send(notification: OutgoingNotification): Promise<void>;
   /**
+   * Null when there are no Knock keys. Signs the token here, without calling
+   * Knock, so only ask for the person who is signed in.
+   */
+  getFeedAccess(userId: number): Promise<FeedAccess | null>;
+  /**
    * Finds everyone's bell rows about something, and gives their IDs in Knock.
    * Knock can't find rows that are more than 30 days old.
    */
@@ -54,6 +70,9 @@ const logGateway: KnockGateway = {
     console.log(
       `[notification] type=${notification.type} to=${notification.recipient.email} ${toLogText(notification)}`
     );
+  },
+  async getFeedAccess() {
+    return null;
   },
   // Without Knock there are no rows.
   async findRows() {
@@ -133,6 +152,19 @@ function createRealGateway(settings: NotificationSettings): KnockGateway {
           { idempotencyKey, signal }
         )
       );
+    },
+
+    async getFeedAccess(userId) {
+      const knockUserId = `${readKnockPrefix(settings)}${userId}`;
+      return {
+        knockUserId,
+        token: await signUserToken(knockUserId, {
+          signingKey: settings.knock.signingKey,
+          expiresInSeconds: FEED_TOKEN_SECONDS,
+        }),
+        publicKey: settings.knock.publicKey,
+        feedChannelId: settings.knock.feedChannelId,
+      };
     },
 
     async findRows({ workflow, idName, id }) {

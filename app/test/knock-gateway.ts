@@ -66,6 +66,9 @@ export function createTestKnockGateway() {
           Object.assign(row, { seen: true, read: true });
       }
     },
+    async getFeedAccess() {
+      return null;
+    },
   } satisfies KnockGateway & Record<string, unknown>;
 
   return gateway;
