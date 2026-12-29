@@ -10,11 +10,8 @@ import {
 } from "drizzle-orm";
 import { db } from "~/db";
 import {
-  courses,
   NotificationType,
   pendingNotifications,
-  purchases,
-  refunds,
   RefundStatus,
   users,
 } from "~/db/schema";
@@ -23,6 +20,8 @@ import {
   notificationEventSchema,
   type NotificationEvent,
 } from "~/lib/notification-events";
+import { STUCK_AFTER_MINUTES } from "~/lib/notification-limits";
+import { findRefundDecision } from "~/lib/refund-decisions.server";
 import { formatPrice } from "~/lib/utils";
 
 // ─── Notifications ───
@@ -53,39 +52,25 @@ export function saveRefundDecisionNotification(
   refundId: number,
   accessNote: string
 ) {
-  const row = db
-    .select({
-      status: refunds.status,
-      amountRefunded: refunds.amountRefunded,
-      declineReason: refunds.declineReason,
-      studentId: users.id,
-      studentName: users.name,
-      courseTitle: courses.title,
-    })
-    .from(refunds)
-    .innerJoin(purchases, eq(refunds.purchaseId, purchases.id))
-    .innerJoin(users, eq(purchases.userId, users.id))
-    .innerJoin(courses, eq(purchases.courseId, courses.id))
-    .where(eq(refunds.id, refundId))
-    .get();
-
-  if (!row || row.status === RefundStatus.Requested) {
+  const decision = findRefundDecision(refundId);
+  if (!decision) {
     throw new Error(`Refund request ${refundId} has not been decided.`);
   }
 
-  const approved = row.status === RefundStatus.Approved;
+  const { status, amountRefunded } = decision;
 
   saveNotification(
-    row.studentId,
+    decision.studentId,
     {
       type: NotificationType.RefundDecision,
       data: {
         refundRequestId: refundId,
-        studentName: row.studentName,
-        courseTitle: row.courseTitle,
-        decision: approved ? "approved" : "declined",
-        amountRefunded: approved ? formatPrice(row.amountRefunded) : null,
-        declineReason: row.declineReason,
+        studentName: decision.studentName,
+        courseTitle: decision.courseTitle,
+        decision: status,
+        amountRefunded:
+          status === RefundStatus.Approved ? formatPrice(amountRefunded) : null,
+        declineReason: decision.declineReason,
         accessNote,
       },
     },
@@ -100,7 +85,8 @@ const HOUR_MS = 60 * MINUTE_MS;
 
 // Knock remembers an idempotency key for 24 hours. A retry after that could
 // deliver the same notification twice.
-const GIVE_UP_AFTER_MS = 24 * HOUR_MS;
+const GIVE_UP_AFTER_HOURS = 24;
+const GIVE_UP_AFTER_MS = GIVE_UP_AFTER_HOURS * HOUR_MS;
 const KEEP_FAILED_FOR_MS = 7 * 24 * HOUR_MS;
 
 /** How long to wait before the next try. The older it is, the longer. */
@@ -159,7 +145,7 @@ function giveUpOnOldNotifications(now: Date) {
 
   for (const row of givenUp) {
     console.error(
-      `[notification] Gave up on ${row.type} notification ${row.id} after 24 hours.`
+      `[notification] Gave up on ${row.type} notification ${row.id} after ${GIVE_UP_AFTER_HOURS} hours.`
     );
   }
 }
@@ -245,11 +231,11 @@ export function sendDueNotificationsInBackground() {
 
 // ─── Failures ───
 
-const STUCK_AFTER_MS = 15 * MINUTE_MS;
+const STUCK_AFTER_MS = STUCK_AFTER_MINUTES * MINUTE_MS;
 
 /**
  * Counts the notifications an admin should know about: those still being tried
- * after 15 minutes, and those we gave up on in the last 7 days.
+ * after STUCK_AFTER_MINUTES, and those we gave up on in the last 7 days.
  */
 export function countStuckNotifications() {
   const waitingTooLong = and(

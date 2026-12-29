@@ -13,7 +13,7 @@ import { eq } from "drizzle-orm";
 import { AlertTriangle, Undo2 } from "lucide-react";
 import type { Route } from "./+types/admin.refunds";
 import { db } from "~/db";
-import { users, UserRole } from "~/db/schema";
+import { RefundStatus, users, UserRole } from "~/db/schema";
 import { getCurrentUserId } from "~/lib/session";
 import {
   countStuckNotifications,
@@ -23,9 +23,10 @@ import { parseFormData } from "~/lib/validation";
 import {
   approveRefundRequest,
   declineRefundRequest,
-  findRefundDecision,
   listPendingRefundRequests,
 } from "~/lib/refunds.server";
+import { findRefundDecision } from "~/lib/refund-decisions.server";
+import { STUCK_AFTER_MINUTES } from "~/lib/notification-limits";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent } from "~/components/ui/card";
 import { Input } from "~/components/ui/input";
@@ -96,14 +97,24 @@ function describeLinkedRequest(
   pending: { id: number }[]
 ) {
   if (pending.some((row) => row.id === refundId)) {
-    return { status: "pending" as const, id: refundId };
+    return { kind: "pending" as const, id: refundId };
   }
 
   const decision = findRefundDecision(refundId);
   if (!decision) return null;
 
-  const { adminId: deciderId, ...shown } = decision;
-  return { ...shown, isOwnDecision: deciderId === adminId };
+  // Picked field by field: whatever is returned here reaches the browser.
+  return {
+    kind: "decided" as const,
+    status: decision.status,
+    amountRefunded: decision.amountRefunded,
+    declineReason: decision.declineReason,
+    decidedAt: decision.decidedAt,
+    adminName: decision.adminName,
+    studentName: decision.studentName,
+    courseTitle: decision.courseTitle,
+    isOwnDecision: decision.adminId === adminId,
+  };
 }
 
 export async function loader({ request, url }: Route.LoaderArgs) {
@@ -182,7 +193,7 @@ type RefundRequest = Route.ComponentProps["loaderData"]["requests"][number];
 type LinkedRequest = NonNullable<
   Route.ComponentProps["loaderData"]["linkedRequest"]
 >;
-type DecidedRequest = Exclude<LinkedRequest, { status: "pending" }>;
+type DecidedRequest = Extract<LinkedRequest, { kind: "decided" }>;
 type DecisionFetcher = ReturnType<
   typeof useFetcher<{ error?: string; success?: string }>
 >;
@@ -248,7 +259,7 @@ function DecidedNotice({ decision }: { decision: DecidedRequest }) {
       {decision.isOwnDecision ? "You" : decision.adminName} {decision.status}{" "}
       {decision.studentName}&apos;s refund request for{" "}
       <strong>{decision.courseTitle}</strong> on {decidedOn}.{" "}
-      {decision.status === "approved"
+      {decision.status === RefundStatus.Approved
         ? `${formatPrice(decision.amountRefunded)} was refunded.`
         : `Reason: ${decision.declineReason}`}
     </p>
@@ -273,7 +284,7 @@ function StuckNotificationsNotice({
         </p>
         <p className="mt-1 text-muted-foreground">
           {waiting > 0 &&
-            `${waiting} ${waiting === 1 ? "has" : "have"} waited more than 15 minutes and ${waiting === 1 ? "is" : "are"} still being retried. `}
+            `${waiting} ${waiting === 1 ? "has" : "have"} waited more than ${STUCK_AFTER_MINUTES} minutes and ${waiting === 1 ? "is" : "are"} still being retried. `}
           {failed > 0 &&
             `${failed} failed for good and won't be tried again. `}
           The server log says why.
@@ -567,7 +578,7 @@ export function HydrateFallback() {
 export default function AdminRefunds({ loaderData }: Route.ComponentProps) {
   const { requests, linkedRequest, stuckNotifications } = loaderData;
   const highlightedId = useHighlightedRequest(
-    linkedRequest?.status === "pending" ? linkedRequest.id : null
+    linkedRequest?.kind === "pending" ? linkedRequest.id : null
   );
   // Held here, not in the card: a decided request's card disappears before it
   // could show the result.
@@ -599,7 +610,7 @@ export default function AdminRefunds({ loaderData }: Route.ComponentProps) {
 
       <StuckNotificationsNotice {...stuckNotifications} />
 
-      {linkedRequest && linkedRequest.status !== "pending" && (
+      {linkedRequest?.kind === "decided" && (
         <DecidedNotice decision={linkedRequest} />
       )}
 

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { NotificationType } from "~/db/schema";
+import { NotificationType, RefundStatus } from "~/db/schema";
 
 // What each type of Notification carries: everything its wording needs, so it
 // still reads correctly if it is sent hours after the event. Names are text.
@@ -12,7 +12,7 @@ const refundDecisionSchema = z.object({
     refundRequestId: z.number().int(),
     studentName: z.string(),
     courseTitle: z.string(),
-    decision: z.enum(["approved", "declined"]),
+    decision: z.enum([RefundStatus.Approved, RefundStatus.Declined]),
     /** Formatted, like "$49.00". Null when declined. */
     amountRefunded: z.string().nullable(),
     /** The admin's words. Null when approved. */
