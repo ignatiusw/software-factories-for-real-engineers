@@ -3,6 +3,10 @@ import {
   refundDecisionLog,
   refundDecisionMessage,
 } from "~/lib/knock-workflows/refund-decision.server";
+import {
+  seatClaimedLog,
+  seatClaimedMessage,
+} from "~/lib/knock-workflows/seat-claimed.server";
 import type { NotificationEvent } from "~/lib/notification-events";
 
 // ─── Knock workflows ───
@@ -36,6 +40,8 @@ export function toKnockMessage(
   switch (event.type) {
     case NotificationType.RefundDecision:
       return refundDecisionMessage(event.data, context);
+    case NotificationType.SeatClaimed:
+      return seatClaimedMessage(event.data, context);
   }
 }
 
@@ -44,5 +50,7 @@ export function toLogText(event: NotificationEvent): string {
   switch (event.type) {
     case NotificationType.RefundDecision:
       return refundDecisionLog(event.data);
+    case NotificationType.SeatClaimed:
+      return seatClaimedLog(event.data);
   }
 }

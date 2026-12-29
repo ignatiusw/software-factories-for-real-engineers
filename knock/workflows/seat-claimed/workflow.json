@@ -1,0 +1,27 @@
+{
+  "$schema": "https://schemas.knock.app/cli/workflow.json",
+  "name": "Seat claimed",
+  "settings": { "override_preferences": false },
+  "steps": [
+    {
+      "ref": "batch_1",
+      "type": "batch",
+      "settings": {
+        "batch_key": "data.team_purchase_id",
+        "batch_order": "asc",
+        "batch_window_type": "fixed",
+        "batch_until_field_path": "vars.seat_claim_wait",
+        "workflow_version_mode": "latest"
+      }
+    },
+    {
+      "ref": "in_app_feed_1",
+      "type": "channel",
+      "channel_key": "in-app-feed",
+      "template": {
+        "action_url": "{{ data.team_url }}",
+        "markdown_body@": "in_app_feed_1/markdown_body.md"
+      }
+    }
+  ]
+}
