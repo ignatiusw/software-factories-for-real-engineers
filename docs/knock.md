@@ -53,6 +53,15 @@ They live in `knock/` and are changed there, not in Knock's dashboard. A person 
 - A new type of Notification needs a folder in `knock/workflows`, a file in `app/lib/knock-workflows`, and examples in `app/test/notification-examples.ts`. The tests check that they match.
 - In HTML and bell rows, only use the `_html` copy of text that people type.
 
+## Before a release
+
+Do this before each release, once `npm run knock:push` has put the release's workflows in Development.
+
+- [ ] Run `npm run knock:check`, with Development's keys in `.env` and a seeded database. It sends one of each type, waits for them together, and fails if one doesn't arrive. It takes about a minute
+- [ ] Look at the bell in Cadence, with some rows in it: in light mode, in dark mode, and in a narrow window. The check can't do this, and leaves no rows to look at. Post a Reply as another user to get one
+
+The check sends to a person made up for that run, then deletes them from Knock. Sandbox mode stops Knock from handing emails to Resend, so an email counts as arrived once Knock has made it. The check doesn't show that Resend delivers.
+
 ## Set by hand in each environment
 
 Promoting doesn't copy any of these. Do them for Development and again for Production.
